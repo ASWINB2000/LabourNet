@@ -1,82 +1,86 @@
 # LabourNet
 
-A marketplace connecting construction companies in Kerala with labour contractors, labour groups and individual workers.
+**An open-source marketplace that connects construction companies with labour contractors, labour teams and individual workers, starting in Kerala, India.**
 
-- [docs/PLAN.md](docs/PLAN.md): business execution plan
-- [docs/MVP_PLAN.md](docs/MVP_PLAN.md): MVP build plan (PWA, design system, screens, sprints)
+> **Status: early MVP, not production-ready.** The core loop works end to end, but there are no payments yet, no real SMS, and the face check-in has not been tried on a real camera. See [docs/STATUS.md](docs/STATUS.md) for the honest list.
 
-## Running locally
+## The problem
 
-Requires Node 22+, npm and PostgreSQL 16 (binaries in `/usr/lib/postgresql/16/bin`, or any Postgres you can point `DATABASE_URL` at).
+Construction startups and small builders in Kerala struggle to find reliable labour. Established builders rely on a network of contractors they have known for years. A new company has no such network. Contractors, in turn, lose money on idle days between projects, and many of the workers (a large share are migrants from other states) have no way to find steady, fairly paid work.
 
-```bash
-npm install                  # also runs `prisma generate`
-cp .env.example .env         # DATABASE_URL, AUTH_SECRET, ALLOW_DEV_OTP=true
-npm run db:dev               # scripts/dev-db.sh: creates ./.pgdata, starts Postgres on :5432, creates `labournet` + `labournet_test`
-npm run db:migrate           # prisma migrate dev (apply migrations) + generate the client
-npm run db:seed              # trades + demo data (SEED_RESET=1 npm run db:seed wipes first)
-npm run dev                  # http://localhost:3000
-```
+## What LabourNet does
 
-`scripts/dev-db.sh` runs the server as the `postgres` OS user (it refuses to run as root) and also supports `stop` and `status`.
-There is no PostGIS: distance filters use a plain haversine SQL expression, so the same queries work on Neon or Supabase.
+1. A **builder** posts a requirement: the trades and headcount, the site, the dates and the pay (per day, per hour, fixed, or per sq ft).
+2. **Contractors** (with their crews) see jobs near them and apply or make an offer. Labour groups and individual workers are planned.
+3. The builder compares bids, with ratings, past jobs and **show-up rate**, and accepts one.
+4. On site, the crew **checks in and out**. The server checks the phone is inside the site boundary, and each worker can be verified with a face scan. Random spot checks and the builder's daily confirmation keep it honest.
+5. The builder can rebook a good team, or request a replacement the same day if workers don't turn up.
 
-**Demo accounts** (all sign in with the dev OTP code `123456`, accepted only when `ALLOW_DEV_OTP=true` and `NODE_ENV` is not production; the real code is also logged to the server console):
+Planned next: held payments and payouts through Razorpay, ratings, an ops admin area, Malayalam, Hindi and Bengali, and WhatsApp alerts.
 
-| Phone | Who |
-| --- | --- |
-| `+91 90000 00001` | Builder: Coastline Builders (2 Kochi sites) |
-| `+91 90000 00002` .. `06` | Contractor team leads: Rafiq's Masonry Crew, Sundar & Team, Bengal Tile Works, Joseph Constructions Crew, Anil Plastering Group |
-| any other number | New user: pick a role, then onboard |
+## Screenshots
 
-The core loop: builder posts a job (with drawings) → contractor applies or makes an offer → builder accepts → crew checks in on site
-(the server verifies the GPS fix against the site's geofence) → builder sees attendance → job completed → "Rebook this team".
-Sessions use an httpOnly cookie; route protection lives in `proxy.ts` (Next 16's replacement for middleware) and every loader and
-server action checks the session and role again. Uploads go to `./.uploads` (gitignored) through the authenticated `/api/files/...` route; set `STORAGE_DRIVER=s3` (stub) for object storage.
-The OTP provider is `DevOtpProvider`; `Msg91OtpProvider` is a stub that needs `MSG91_AUTH_KEY` and a template id.
+<p>
+  <img src="docs/screenshots/b-home-iphone-light.png" width="190" alt="Builder home">
+  <img src="docs/screenshots/c-map-selected-iphone-light.png" width="190" alt="Contractor job map">
+  <img src="docs/screenshots/c-today-crew-iphone-light.png" width="190" alt="Crew check-in">
+  <img src="docs/screenshots/b-job-today-iphone-light.png" width="190" alt="Builder daily attendance">
+</p>
 
-Tests and checks:
+More in [`docs/screenshots/`](docs/screenshots/), including dark mode and desktop layouts.
 
-```bash
-npm test                     # Vitest on labournet_test (migrates + seeds it first): geofence, OTP, bids, authorization, feed, presence, show-up rate
-npm run test:e2e             # Playwright, iPhone viewport, own dev server on :3100 against labournet_test
-npm run lint && npx tsc --noEmit
-npm run build && npm run start     # service worker only registers in production
-```
+## Tech stack
 
-Entry points: `/` (welcome), `/login`, `/b` (builder), `/c` (contractor / team lead), `/design` (component gallery, uses `lib/mock.ts`).
+- **Next.js 16** (App Router) and **React 19**, TypeScript, **Tailwind CSS v4**, `motion` for animation
+- A **responsive PWA**: installable on Android and iPhone, works on desktop. Design follows Apple's Human Interface Guidelines, with its own brand.
+- **PostgreSQL** with **Prisma 7**
+- **OpenStreetMap** maps: MapLibre GL JS, OpenFreeMap tiles, Photon search (no API keys)
+- Face check-in runs **in the browser** with [Human](https://github.com/vladmandic/human); only an encrypted face embedding is stored
+- Tests: Vitest (against a real Postgres) and Playwright
 
-### Maps
+## Quick start
 
-Real OpenStreetMap maps, no API keys: [MapLibre GL JS](https://maplibre.org) renders the [OpenFreeMap](https://openfreemap.org)
-`positron` vector style, recoloured in code to the brand look (light and dark, `lib/geo/map-style.ts`). Place search and reverse
-geocoding use [Photon](https://photon.komoot.io) (`lib/geo/photon.ts`, biased to Kochi); distances are straight-line haversine.
-MapLibre is loaded lazily with `next/dynamic`, so only map screens download it; `scripts/copy-maplibre-worker.mjs` copies its web
-worker to `public/vendor/` before `dev` and `build`. Components live in `components/map/`; the old `StaticMap` is the fallback when
-WebGL or the style is unavailable. The service worker caches the style, sprites and glyphs (stale-while-revalidate) and up to 300 vector tiles
-(cache-first); Photon is never cached.
-
-Attribution ("© OpenStreetMap contributors · OpenFreeMap", plus OpenMapTiles) is legally required and shown by the compact attribution control on every map.
-The OpenFreeMap and Photon public instances are fair-use services without an SLA: for production traffic, self-host
-[Protomaps PMTiles](https://protomaps.com) for tiles and run your own Photon instance.
-
-### Install as an app (PWA)
-
-- **iPhone (Safari):** open the site, tap Share, then **Add to Home Screen**.
-- **Android (Chrome):** open the menu and tap **Install app** (or accept the install prompt).
-- **Desktop (Chrome/Edge):** click the install icon in the address bar.
-
-The PWA needs HTTPS (or localhost) and a production build to register the service worker.
-
-### Screenshots
+You need Node 22+, npm and PostgreSQL 16.
 
 ```bash
-npm run build
-node scripts/screenshots.mjs      # resets labournet_test, seeds it, starts `next start` on :3100 if needed
+git clone https://github.com/aswinb2000/labournet.git
+cd labournet
+npm install
+cp .env.example .env      # then edit it; see docs/DEVELOPMENT.md
+npm run db:dev            # Linux only: starts a local Postgres. Otherwise point DATABASE_URL at your own.
+npm run db:migrate
+npm run db:seed
+npm run dev               # http://localhost:3000
 ```
 
-Pages are captured signed in: the script inserts session rows for the demo users (the dev OTP is disabled in production builds).
+Sign in with a demo number and the dev code `123456`: builder `+91 90000 00001`, contractor `+91 90000 00002`.
+Full instructions, tests and troubleshooting are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-Writes iPhone 15 (light and dark, PNG) and desktop 1440x900 (JPEG) captures to `docs/screenshots/`. It grants geolocation near the demo site, launches Chromium with software WebGL and waits for every map to go idle; set `HTTPS_PROXY` if the browser needs a proxy to reach the tile host.
-Set `ONLY=c-feed` to filter, or `BASE_URL=...` to use a running server. Regenerate PWA icons with `node scripts/generate-icons.mjs`.
+## Documentation
 
+| Document | What it covers |
+|---|---|
+| [docs/STATUS.md](docs/STATUS.md) | What works, what doesn't, what to do next, good first issues |
+| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Running, testing, maps, PWA install, attendance settings |
+| [docs/MVP_PLAN.md](docs/MVP_PLAN.md) | Product design: stack, design system, screens, data model, attendance design, market research |
+| [docs/PLAN.md](docs/PLAN.md) | Business plan: validation, legal setup, go-to-market, budget, risks |
+| [docs/FACE_ACCURACY_TEST.md](docs/FACE_ACCURACY_TEST.md) | How to test face check-in on real crews |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute |
+
+## Contributing
+
+Contributions are welcome, from code to translations to field knowledge about how construction labour works in Kerala. Read [CONTRIBUTING.md](CONTRIBUTING.md) and pick something from the [good first issues](docs/STATUS.md#good-first-issues). By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+Found a security problem? Please do not open a public issue. See [SECURITY.md](SECURITY.md).
+
+## A note on worker data
+
+This project handles personal data of workers, including optional face data. Treat it with care. Consent must be explicit and in the worker's language, there must always be a non-biometric alternative, and face data must never be the only thing that decides someone's pay. Please keep to this in any contribution.
+
+## Maps and data attribution
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), tiles by [OpenFreeMap](https://openfreemap.org). Keep the attribution visible on every map.
+
+## License
+
+[MIT](LICENSE)
