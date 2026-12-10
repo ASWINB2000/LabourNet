@@ -32,8 +32,9 @@ This expands Phase 3 of [PLAN.md](PLAN.md) into a concrete build plan. **It repl
 | Hosting | Vercel (Mumbai region) + Neon/Supabase Postgres (Mumbai) | Fast to ship; move to AWS later if needed |
 | Auth | Phone OTP (MSG91 or Firebase Auth) + session cookies | No passwords for workers |
 | Files | S3-compatible storage (Supabase Storage / Cloudflare R2) | KYC docs, check-in photos |
-| Maps | Google Maps JS API (or MapLibre + OSM tiles to save cost) | Site picker, map views, geofencing |
+| Maps | **MapLibre GL JS + OpenStreetMap data**: OpenFreeMap vector tiles (free, no key), **Photon** for place search and reverse geocoding. For production traffic, self-host Protomaps PMTiles (on R2/S3) and Photon | Free map data, fully restylable to our brand |
 | Payments | Razorpay: Orders/Checkout (collect), Route (split/hold), RazorpayX (payouts) | UPI-first, escrow-like flow |
+| Face check-in | **Human** (`@vladmandic/human`) or MediaPipe Face Landmarker running **in the browser** (WASM/WebGL): face detection, liveness (blink and head turn) and a face embedding to compare with the enrolled one. Server fallback: AWS Rekognition (Mumbai) if on-device accuracy isn't good enough | No per-scan API cost; face images don't need to leave the phone |
 | Messaging | WhatsApp Business API via Gupshup/Interakt + Web Push | Supply side lives on WhatsApp |
 | i18n | `next-intl` (en, ml, hi, bn) | Built in from day one |
 | Testing | Vitest (unit), Playwright (E2E on mobile viewports), Lighthouse CI | PWA and performance gates |
@@ -41,7 +42,7 @@ This expands Phase 3 of [PLAN.md](PLAN.md) into a concrete build plan. **It repl
 
 ### PWA facts to design around
 - **iOS:** Push works only after the user adds the app to the Home Screen (iOS 16.4+). Build an "Add to Home Screen" coach sheet and **keep WhatsApp as the guaranteed alert channel**.
-- **No background GPS in a PWA.** Attendance is an active check-in (tap + photo + GPS), not tracking. That's simpler and more respectful anyway.
+- **No background GPS in a PWA.** Attendance uses active check-ins (GPS + face scan) plus random spot checks while the app is open. See §4.6.
 - Camera: use `<input type="file" accept="image/*" capture="environment">` for check-in photos and KYC. Works everywhere.
 - Offline: cache the app shell and the user's active jobs. Queue check-ins made offline and sync when back online (sites often have poor signal).
 
@@ -124,7 +125,8 @@ Patterns noted as **[UC]** are marketplace-style service booking; **[Uber]** is 
 | C4 | Bid sheet | | Rate input with ± stepper, crew size, start date, short note; shows "You'll receive ₹Y after fees" |
 | C5 | My team | | Crew roster with trade, phone, availability toggle; add member by phone (sends WhatsApp invite) |
 | C6 | Assign crew | | Checklist of members for an accepted job, headcount progress ring |
-| C7 | Today / check-in | [Uber] | Big "Check in at {site}" button, enabled inside a geofence; take a group photo; mark who's present |
+| C7 | Today / check-in | [Uber] | Map with site geofence and live location dot; "Start crew check-in" enabled inside the geofence; each worker does a face scan in turn on the lead's phone (see §4.6); check-out in the evening |
+| C7a | Spot check | | Opened from a push/WhatsApp prompt: GPS + face scan of 2–3 randomly chosen crew members within 15 minutes |
 | C8 | Active job | | Timeline, milestones, "Request milestone approval" with photo upload |
 | C9 | Earnings | | Large balance, upcoming payouts, history, bank/UPI details |
 | C10 | Ratings & profile | | Public profile preview: what builders will see |
@@ -150,6 +152,42 @@ Worker screens use icon + text everywhere, minimal typing, and an optional **aud
 | A6 | Payouts | Approve batch payouts, status from RazorpayX |
 
 **Total: ~39 screens**, of which about 25 are core to the first pilot.
+
+---
+
+### 4.6 Attendance and presence verification
+
+**Constraint:** a PWA cannot read location in the background, so we can't track people all day (and we shouldn't: it's invasive and drains batteries). Instead we collect **several cheap, hard-to-fake signals** while the app is open, and let the builder confirm. No single signal decides pay; together they make cheating more effort than it's worth.
+
+| Layer | When | How | What it proves |
+|---|---|---|---|
+| 1. Crew check-in (geofence + face) | Start of shift | The team lead's phone must be **inside the site geofence** (GPS accuracy ≤ 100 m). Then **"kiosk mode"**: the lead hands the phone to each worker in turn, who does a face scan (≈3 s, with a blink/turn-head liveness check) and is matched against the crew roster | The right people are at the right place. Works for workers **without smartphones**, which is common |
+| 2. Random spot checks | 1–2 times a day, at random times | Push notification + WhatsApp message to the lead: "Quick check: 15 minutes". Opens the app → GPS check → face scan of **2–3 randomly picked** crew members | People didn't check in and leave. Random timing makes gaming hard |
+| 3. Check-out | End of shift | Same as check-in, faster: face scan of everyone leaving | Hours worked, needed for hourly pay and overtime |
+| 4. Supervisor confirmation | Daily | The builder's site engineer gets a summary ("8 of 10 checked in, 1 spot check passed") and taps **Confirm** or **Flag**. No action in 24 h counts as confirmed | The paying party agrees, which settles most disputes before they start |
+| 5. Optional: rotating site code | At check-in, for high-value jobs | The supervisor's phone shows a QR code that **changes every 30 seconds** (TOTP); the lead scans it | Physical presence next to the supervisor; can't be shared on WhatsApp like a printed QR |
+
+**Face scan design**
+- **Enrolment** happens at KYC: one live selfie with a liveness check, which ops compares against the photo ID. We store a **face embedding** (a list of numbers), not a face database for any other use.
+- **Matching runs on the phone** (Human / MediaPipe in WebGL/WASM), so there's no per-scan API cost and it works on weak networks. The check-in record keeps the match score, the liveness result, GPS, accuracy and time. It also keeps one compressed photo for dispute evidence, **auto-deleted after 30 days**.
+- **Failure handling:** a low score lets the user retry twice, then falls back to "supervisor approves this worker manually". Never silently mark someone absent.
+- **Spoofing:** liveness defeats photos held up to the camera. Browsers can't reliably detect mock-GPS apps, which is why the other layers exist.
+- **Consent and law:** face data is sensitive personal data. Take explicit opt-in consent in the worker's language, with a non-biometric alternative (supervisor confirmation, or a site code). Use the data only for attendance. Delete the embedding when the worker leaves the platform. **Do not use Aadhaar face authentication**: it's limited to licensed entities. Get this reviewed by a lawyer before the pilot.
+
+**Trust score (later):** each team builds a reliability score from check-in streaks, passed spot checks, supervisor flags and no-shows. High scores mean fewer spot checks and rank higher in bids. That's a reward for honest teams rather than more surveillance.
+
+**Data model additions**
+```prisma
+model FaceProfile { id String @id @default(cuid()) workerId String @unique embedding Bytes /* encrypted */ enrolledAt DateTime consentAt DateTime }
+model PresenceCheck { id String @id @default(cuid()) engagementId String workerId String kind CheckKind
+                      at DateTime lat Float lng Float accuracyM Float insideGeofence Boolean
+                      faceScore Float? livenessPassed Boolean? photoUrl String? /* 30-day retention */ method String /* face|supervisor|site_code */ }
+enum  CheckKind   { CHECK_IN SPOT_CHECK CHECK_OUT }
+model DailyConfirmation { id String @id @default(cuid()) engagementId String date DateTime confirmedById String? status String /* confirmed|flagged|auto */ note String? }
+```
+(`PresenceCheck` replaces the simpler `Attendance` model in §5.)
+
+**Build order:** geofence + GPS check-in (Sprint 6), then kiosk-mode face check-in and spot checks (Sprint 6–7, after a quick on-device accuracy test with real crews), then supervisor confirmation (Sprint 7). The rotating site code and trust score come after the pilot.
 
 ---
 
@@ -255,7 +293,9 @@ Team assumption: 1 full-stack lead (you) + 1 full-stack/frontend engineer + part
 | Risk | Mitigation |
 |---|---|
 | iOS PWA push limits | WhatsApp as the primary alert channel; push is a bonus |
-| GPS spoofing on check-in | Photo + timestamp + geofence + spot checks by ops; trust score later |
+| GPS spoofing on check-in | Layered signals (§4.6): geofence + face liveness + random spot checks + supervisor confirmation; trust score per team |
+| Face matching errors (lighting, dust, helmets, skin-tone bias) | Never block pay on a face mismatch alone; mismatches go to supervisor/ops review; test on real crews before relying on it |
+| Biometric data (DPDP Act) | Explicit consent in the worker's language, non-biometric alternative, embeddings only, encrypted, deleted on exit; lawyer review before launch |
 | Razorpay Route/payout approval takes time | Apply for KYC and Route activation in week 1; use test mode until then |
 | WhatsApp template approval delays | Submit message templates in week 1 |
 | Indic text breaking layouts | Test with real Malayalam strings from Sprint 1; avoid fixed-width text containers |
