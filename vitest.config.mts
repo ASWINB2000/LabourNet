@@ -22,6 +22,8 @@ export default defineConfig({
       DATABASE_URL: url,
       AUTH_SECRET: "test-secret",
       ALLOW_DEV_OTP: "true",
+      FACE_ENCRYPTION_KEY: Buffer.alloc(32, 42).toString("base64"),
+      CRON_SECRET: "test-cron-secret",
       NODE_ENV: "test",
     },
   },

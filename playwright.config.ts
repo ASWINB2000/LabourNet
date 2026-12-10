@@ -37,6 +37,9 @@ export default defineConfig({
       ALLOW_DEV_OTP: "true",
       NEXT_DIST_DIR: ".next-e2e",
       STORAGE_DRIVER: "local",
+      NEXT_PUBLIC_FACE_ENGINE: "fake",
+      FACE_ENCRYPTION_KEY: Buffer.alloc(32, 9).toString("base64"),
+      CRON_SECRET: "e2e-cron-secret",
     },
   },
 });
