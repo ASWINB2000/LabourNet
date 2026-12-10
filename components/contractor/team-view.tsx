@@ -83,9 +83,9 @@ export function TeamView({ team, roster }: { team: TeamSummary; roster: RosterMe
         subtitle={team.name}
         containerClassName="max-w-2xl"
         right={
-          <Button size="sm" onClick={() => setAdding(true)}>
-            <Plus className="size-4" aria-hidden /> Add worker
-          </Button>
+          <button type="button" aria-label="Add worker" onClick={() => setAdding(true)} className="inline-flex size-11 cursor-pointer items-center justify-center rounded-full text-primary-ink outline-none">
+            <Plus className="size-6" strokeWidth={2} aria-hidden />
+          </button>
         }
       />
       <main className="gutter mx-auto w-full max-w-2xl space-y-5 pb-10 pt-1">

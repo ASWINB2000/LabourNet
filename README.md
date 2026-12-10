@@ -7,23 +7,44 @@ A marketplace connecting construction companies in Kerala with labour contractor
 
 ## Running locally
 
-Requires Node 22+ and npm.
+Requires Node 22+, npm and PostgreSQL 16 (binaries in `/usr/lib/postgresql/16/bin`, or any Postgres you can point `DATABASE_URL` at).
 
 ```bash
-npm install
-npm run dev          # http://localhost:3000
+npm install                  # also runs `prisma generate`
+cp .env.example .env         # DATABASE_URL, AUTH_SECRET, ALLOW_DEV_OTP=true
+npm run db:dev               # scripts/dev-db.sh: creates ./.pgdata, starts Postgres on :5432, creates `labournet` + `labournet_test`
+npm run db:migrate           # prisma migrate dev (apply migrations) + generate the client
+npm run db:seed              # trades + demo data (SEED_RESET=1 npm run db:seed wipes first)
+npm run dev                  # http://localhost:3000
 ```
 
-The app runs entirely on mock data (`lib/mock.ts`): no database, auth or external APIs yet. Entry points:
-`/` (welcome), `/b` (builder), `/c` (contractor / team lead), `/design` (component gallery).
+`scripts/dev-db.sh` runs the server as the `postgres` OS user (it refuses to run as root) and also supports `stop` and `status`.
+There is no PostGIS: distance filters use a plain haversine SQL expression, so the same queries work on Neon or Supabase.
 
-Production build and checks:
+**Demo accounts** (all sign in with the dev OTP code `123456`, accepted only when `ALLOW_DEV_OTP=true` and `NODE_ENV` is not production; the real code is also logged to the server console):
+
+| Phone | Who |
+| --- | --- |
+| `+91 90000 00001` | Builder: Coastline Builders (2 Kochi sites) |
+| `+91 90000 00002` .. `06` | Contractor team leads: Rafiq's Masonry Crew, Sundar & Team, Bengal Tile Works, Joseph Constructions Crew, Anil Plastering Group |
+| any other number | New user: pick a role, then onboard |
+
+The core loop: builder posts a job (with drawings) → contractor applies or makes an offer → builder accepts → crew checks in on site
+(the server verifies the GPS fix against the site's geofence) → builder sees attendance → job completed → "Rebook this team".
+Sessions use an httpOnly cookie; route protection lives in `proxy.ts` (Next 16's replacement for middleware) and every loader and
+server action checks the session and role again. Uploads go to `./.uploads` (gitignored) through the authenticated `/api/files/...` route; set `STORAGE_DRIVER=s3` (stub) for object storage.
+The OTP provider is `DevOtpProvider`; `Msg91OtpProvider` is a stub that needs `MSG91_AUTH_KEY` and a template id.
+
+Tests and checks:
 
 ```bash
-npm run lint
+npm test                     # Vitest on labournet_test (migrates + seeds it first): geofence, OTP, bids, authorization, feed, presence, show-up rate
+npm run test:e2e             # Playwright, iPhone viewport, own dev server on :3100 against labournet_test
+npm run lint && npx tsc --noEmit
 npm run build && npm run start     # service worker only registers in production
-DATABASE_URL=postgresql://u:p@localhost:5432/x npx prisma validate
 ```
+
+Entry points: `/` (welcome), `/login`, `/b` (builder), `/c` (contractor / team lead), `/design` (component gallery, uses `lib/mock.ts`).
 
 ### Maps
 
@@ -51,8 +72,10 @@ The PWA needs HTTPS (or localhost) and a production build to register the servic
 
 ```bash
 npm run build
-node scripts/screenshots.mjs      # starts `next start` on :3100 if needed
+node scripts/screenshots.mjs      # resets labournet_test, seeds it, starts `next start` on :3100 if needed
 ```
+
+Pages are captured signed in: the script inserts session rows for the demo users (the dev OTP is disabled in production builds).
 
 Writes iPhone 15 (light and dark, PNG) and desktop 1440x900 (JPEG) captures to `docs/screenshots/`. It grants geolocation near the demo site, launches Chromium with software WebGL and waits for every map to go idle; set `HTTPS_PROXY` if the browser needs a proxy to reach the tile host.
 Set `ONLY=c-feed` to filter, or `BASE_URL=...` to use a running server. Regenerate PWA icons with `node scripts/generate-icons.mjs`.

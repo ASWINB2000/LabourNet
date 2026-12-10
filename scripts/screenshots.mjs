@@ -1,13 +1,13 @@
 // Captures every screen at iPhone 15 (light + dark) and desktop 1440x900 (light).
 //
-//   npm run build
+//   npm run build   (needs the dev database: npm run db:dev)
 //   node scripts/screenshots.mjs            # starts `next start` on :3100 if nothing is listening
 //   BASE_URL=http://localhost:3000 node scripts/screenshots.mjs
 //   ONLY=c-feed node scripts/screenshots.mjs   # substring filter on output names
 //
 // Output: docs/screenshots/<screen>-<device>-<scheme>.png (desktop: .jpg)
 import { execFileSync, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,13 +35,6 @@ const IPHONE = {
 const DESKTOP = { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 };
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-
-// Skyline Towers, Block B (lib/mock.ts) has a 200 m geofence.
-const SITE = { latitude: 10.0089, longitude: 76.3487 };
-const GEO = {
-  inside: { ...SITE, latitude: SITE.latitude + 0.00034, accuracy: 18 }, // about 38 m from the site
-  outside: { ...SITE, latitude: SITE.latitude - 0.0108, accuracy: 20 }, // about 1.2 km away
-};
 
 // Photon answers are fetched once with curl and replayed, so the shots do not wait on slow
 // first connections (the browser shares one egress proxy with a few hundred tile requests).
@@ -82,26 +75,75 @@ async function mapsIdle(page, { expect = true, timeout = 25000 } = {}) {
   await wait(900); // marker springs + label fade
 }
 
+// --- database, sessions and server ---
+// The shots run against labournet_test with the demo seed, signed in by inserting a session row
+// (the dev OTP code is disabled in production builds, and `next start` is a production server).
+const DB_URL = process.env.SCREENSHOT_DATABASE_URL ?? process.env.TEST_DATABASE_URL ?? "postgresql://postgres@localhost:5432/labournet_test";
+if (!/_test\b/.test(DB_URL)) throw new Error("Screenshots reset the database: use a *_test database");
+const pg = new (require("pg").Client)({ connectionString: DB_URL });
+
+const PHONE = {
+  builder: "+919000000001", // Coastline Builders
+  rafiq: "+919000000002", // Rafiq's Masonry Crew: invited to a rebook job
+  karim: "+919000000004", // Bengal Tile Works: confirmed on Palm Grove Villas
+  newBuilder: "+919555000001",
+  newContractor: "+919555000002",
+};
+const AT = {
+  skyline: { latitude: 10.0089, longitude: 76.3487 },
+  palmGrove: { latitude: 10.0261, longitude: 76.3085 },
+};
+const near = (p, dLat = 0.00034) => ({ ...p, latitude: p.latitude + dLat, accuracy: 18 });
+const far = (p) => ({ ...p, latitude: p.latitude - 0.0108, accuracy: 20 });
+
+async function sessionFor(phone) {
+  const token = randomBytes(32).toString("base64url");
+  const { rows } = await pg.query('SELECT id FROM "User" WHERE phone = $1', [phone]);
+  if (!rows[0]) throw new Error(`no user ${phone}`);
+  await pg.query('INSERT INTO "Session" (id, "userId", "tokenHash", "expiresAt", "lastSeenAt") VALUES ($1,$2,$3,now() + interval \'30 days\',now())', [
+    randomBytes(12).toString("hex"),
+    rows[0].id,
+    createHash("sha256").update(token).digest("hex"),
+  ]);
+  return token;
+}
+
+let server;
 async function isUp() {
   try {
-    const r = await fetch(BASE + "/offline");
-    return r.ok;
+    return (await fetch(BASE + "/offline")).ok;
   } catch {
     return false;
   }
 }
-
-let server;
 async function ensureServer() {
   if (await isUp()) return;
   console.log("starting next start on", PORT);
-  server = spawn("npx", ["next", "start", "-p", PORT], { stdio: "ignore", detached: true });
-  for (let i = 0; i < 60; i++) {
+  server = spawn("npx", ["next", "start", "-p", PORT], {
+    stdio: "ignore",
+    detached: true,
+    env: { ...process.env, DATABASE_URL: DB_URL, AUTH_SECRET: "screenshots-secret" },
+  });
+  for (let i = 0; i < 80; i++) {
     if (await isUp()) return;
     await wait(500);
   }
   throw new Error("server did not start (run `npm run build` first)");
 }
+
+console.log("resetting", DB_URL.replace(/\/\/.*@/, "//"));
+execFileSync("npx", ["tsx", "tests/helpers/reset-db.ts"], { stdio: "inherit", env: { ...process.env, DATABASE_URL: DB_URL } });
+await pg.connect();
+// Two accounts with no onboarding yet, for the onboarding screens.
+for (const [phone, role] of [[PHONE.newBuilder, "BUILDER"], [PHONE.newContractor, "CONTRACTOR"]]) {
+  await pg.query('DELETE FROM "User" WHERE phone = $1', [phone]);
+  await pg.query('INSERT INTO "User" (id, phone, role, locale, "createdAt") VALUES ($1,$2,$3::"Role",\'en\',now())', [randomBytes(12).toString("hex"), phone, role]);
+}
+const jobId = async (title) => (await pg.query('SELECT id FROM "Job" WHERE title ILIKE $1 LIMIT 1', [`${title}%`])).rows[0]?.id;
+const J = {
+  masonry: await jobId("Block masonry"),
+  tiling: await jobId("Villa floor tiling"),
+};
 
 // A believable "site photo" for the check-in flow.
 const photo = await sharp(
@@ -117,8 +159,9 @@ const photo = await sharp(
   .png()
   .toBuffer();
 
-const shots = []; // { name, device, scheme, run(page) }
-// opts.geo: "inside" | "outside" | "denied" (default inside)
+// --- shots ---
+const shots = []; // { name, device, scheme, run(page), opts: { as, geo } }
+// opts.as: persona key of PHONE (omit for signed out); opts.geo: a geolocation, or "denied"
 const add = (name, device, schemes, run, opts = {}) =>
   schemes.forEach((scheme) => shots.push({ name, device, scheme, run, opts }));
 
@@ -127,161 +170,193 @@ const goto = (path, { maps = false } = {}) => async (page) => {
   await wait(1000);
   if (maps) await mapsIdle(page);
 };
-
-// --- screens, three renderings each ---
-const hero = {
-  welcome: "/",
-  "b-home": "/b",
-  "b-post": "/b/post?trade=mason",
-  "b-bids": "/b/jobs/j1/bids",
-  "c-feed": "/c",
-  "c-today": "/c/today",
+const both = (name, path, as, { maps = false, geo } = {}) => {
+  add(name, "iphone", ["light", "dark"], goto(path, { maps }), { as, geo });
+  add(name, "desktop", ["light"], goto(path, { maps }), { as, geo });
 };
-const withMap = new Set(["b-bids", "c-today"]);
-for (const [name, path] of Object.entries(hero)) {
-  add(name, "iphone", ["light", "dark"], goto(path, { maps: withMap.has(name) }));
-  add(name, "desktop", ["light"], goto(path, { maps: withMap.has(name) }));
-}
+
+// Signed out
+add("welcome", "iphone", ["light", "dark"], goto("/"));
+add("welcome", "desktop", ["light"], goto("/"));
+add("login-phone", "iphone", ["light", "dark"], async (page) => {
+  await goto("/login")(page);
+  await page.getByLabel("Mobile number").fill("90000 00001");
+  await wait(300);
+});
+add("login-otp", "iphone", ["light", "dark"], async (page) => {
+  await goto("/login/otp?phone=%2B919000000001")(page);
+  await page.getByLabel("6-digit code").fill("123");
+  await wait(400);
+});
+add("login-phone", "desktop", ["light"], goto("/login"));
 add("design", "iphone", ["light", "dark"], goto("/design"));
 add("design", "desktop", ["light"], goto("/design"));
 add("offline", "iphone", ["light"], goto("/offline"));
-for (const [name, path] of Object.entries({
-  "b-jobs": "/b/jobs",
-  "b-account": "/b/account",
-  "c-team": "/c/team",
-})) {
-  add(name, "iphone", ["light"], goto(path));
-}
 
-// --- interactive states ---
-add("b-post-review", "iphone", ["light"], async (page) => {
-  await goto("/b/post?trade=mason")(page);
-  for (let i = 0; i < 4; i++) {
-    await page.getByRole("button", { name: "Continue" }).click();
-    await wait(500);
-  }
+// Onboarding (fresh accounts)
+add("onboarding-company", "iphone", ["light", "dark"], async (page) => {
+  await goto("/onboarding/company")(page);
+  await mapsIdle(page, { expect: false });
+}, { as: "newBuilder" });
+add("onboarding-team", "iphone", ["light", "dark"], async (page) => {
+  await goto("/onboarding/team")(page);
+  await page.getByRole("button", { name: /^Mason/ }).click().catch(() => {});
   await wait(500);
-});
+}, { as: "newContractor" });
+
+// Builder
+both("b-home", "/b", "builder");
+add("b-jobs", "iphone", ["light", "dark"], goto("/b/jobs"), { as: "builder" });
+add("b-jobs", "desktop", ["light"], goto("/b/jobs"), { as: "builder" });
+add("b-jobs-completed", "iphone", ["light"], async (page) => {
+  await goto("/b/jobs")(page);
+  await page.getByRole("radio", { name: /Completed/ }).click();
+  await wait(500);
+}, { as: "builder" });
+add("b-account", "iphone", ["light", "dark"], goto("/b/account"), { as: "builder" });
+add("notifications", "iphone", ["light", "dark"], goto("/b/notifications"), { as: "builder" });
+add("notifications", "iphone", ["light"], goto("/c/notifications"), { as: "rafiq" }); // saved as c-notifications below
+
+// Post a job
+const startPost = async (page) => {
+  await goto("/b/post")(page);
+  await page.getByRole("button", { name: /^Mason/ }).click();
+  await wait(400);
+};
+add("b-post", "iphone", ["light", "dark"], startPost, { as: "builder" });
+add("b-post", "desktop", ["light"], startPost, { as: "builder" });
 const toSiteStep = async (page) => {
-  await goto("/b/post?trade=mason")(page);
+  await startPost(page);
   await page.getByRole("button", { name: "Continue" }).click();
   await wait(700);
   await mapsIdle(page);
 };
-add("b-post-site", "iphone", ["light", "dark"], toSiteStep);
-add("b-post-site", "desktop", ["light"], toSiteStep);
+add("b-post-site", "iphone", ["light", "dark"], toSiteStep, { as: "builder" });
+add("b-post-site", "desktop", ["light"], toSiteStep, { as: "builder" });
+add("b-post-pay", "iphone", ["dark"], async (page) => {
+  await startPost(page);
+  for (let i = 0; i < 2; i++) {
+    await page.getByRole("button", { name: "Continue" }).click();
+    await wait(500);
+  }
+}, { as: "builder" });
+add("b-post-extras", "iphone", ["light"], async (page) => {
+  await startPost(page);
+  for (let i = 0; i < 3; i++) {
+    await page.getByRole("button", { name: "Continue" }).click();
+    await wait(500);
+  }
+}, { as: "builder" });
 const openPicker = async (page) => {
   await toSiteStep(page);
   await page.getByRole("button", { name: /Add new site/ }).click();
   await wait(900);
   await mapsIdle(page);
-  // wait for the reverse-geocoded address to replace the skeleton
   await page.waitForFunction(() => document.querySelector("[aria-live=polite] .text-headline"), undefined, { timeout: 12000 }).catch(() => {});
   await wait(500);
 };
-add("b-site-picker", "iphone", ["light", "dark"], openPicker);
-add("b-site-picker", "desktop", ["light"], openPicker);
+add("b-site-picker", "iphone", ["light", "dark"], openPicker, { as: "builder" });
+add("b-site-picker", "desktop", ["light"], openPicker, { as: "builder" });
 add("b-site-picker-search", "iphone", ["light"], async (page) => {
   await openPicker(page);
   await page.getByRole("searchbox", { name: /Search for a site/ }).fill("Infopark");
   await page.waitForSelector("[role=option]", { timeout: 12000 }).catch(() => {});
   await wait(600);
-});
-add("b-site-picker-search", "iphone", ["dark"], async (page) => {
-  await openPicker(page);
-  await page.getByRole("searchbox", { name: /Search for a site/ }).fill("Lulu mall");
-  await page.waitForSelector("[role=option]", { timeout: 12000 }).catch(() => {});
-  await wait(600);
-});
-add("b-post-pay", "iphone", ["dark"], async (page) => {
-  await goto("/b/post?trade=mason")(page);
-  for (let i = 0; i < 2; i++) {
-    await page.getByRole("button", { name: "Continue" }).click();
-    await wait(500);
-  }
-  await wait(400);
-});
+}, { as: "builder" });
+
+// Bids
+const bidsPath = () => `/b/jobs/${J.masonry}/bids`;
+add("b-bids", "iphone", ["light", "dark"], (p) => goto(bidsPath(), { maps: true })(p), { as: "builder" });
+add("b-bids", "desktop", ["light"], (p) => goto(bidsPath(), { maps: true })(p), { as: "builder" });
 add("b-bids-sheet", "iphone", ["light", "dark"], async (page) => {
-  await goto("/b/jobs/j1/bids")(page);
+  await goto(bidsPath())(page);
   await page.getByRole("button", { name: /View profile of Rafiq/ }).click();
   await wait(1100);
-});
+}, { as: "builder" });
 add("b-bids-price", "desktop", ["light"], async (page) => {
-  await goto("/b/jobs/j1/bids")(page);
+  await goto(bidsPath())(page);
   await page.getByRole("radio", { name: "Price" }).click();
   await wait(600);
-});
+}, { as: "builder" });
+
+// Contractor
+both("c-feed", "/c", "rafiq");
 add("c-job-sheet", "iphone", ["light", "dark"], async (page) => {
   await goto("/c")(page);
-  await page.getByRole("button", { name: /Compound wall/ }).click();
+  await page.getByRole("button", { name: /Compound wall/ }).first().click();
   await wait(1100);
   await mapsIdle(page);
-});
+}, { as: "rafiq" });
 add("c-job-sheet", "desktop", ["light"], async (page) => {
   await goto("/c")(page);
-  await page.getByRole("button", { name: /Compound wall/ }).click();
+  await page.getByRole("button", { name: /Compound wall/ }).first().click();
   await wait(900);
   await mapsIdle(page);
-});
+}, { as: "rafiq" });
 add("c-offer-sheet", "iphone", ["light"], async (page) => {
   await goto("/c")(page);
-  await page.getByRole("button", { name: /Compound wall/ }).click();
+  await page.getByRole("button", { name: /Compound wall/ }).first().click();
   await wait(900);
   await page.getByRole("button", { name: "Make an offer" }).click();
   await wait(700);
-});
+}, { as: "rafiq" });
 const openMap = async (page) => {
   await goto("/c")(page);
   await page.getByRole("radio", { name: "Map" }).click();
   await wait(600);
   await mapsIdle(page);
 };
-add("c-map", "iphone", ["light", "dark"], openMap);
-add("c-map", "desktop", ["light"], openMap);
+add("c-map", "iphone", ["light", "dark"], openMap, { as: "rafiq", geo: near(AT.skyline, 0.012) });
+add("c-map", "desktop", ["light"], openMap, { as: "rafiq", geo: near(AT.skyline, 0.012) });
 const selectMarker = async (page) => {
   await openMap(page);
-  await page.getByRole("button", { name: /Compound wall.*per day/ }).click();
+  await page.getByRole("button", { name: /Compound wall.*per day/ }).first().click();
   await wait(900);
   await mapsIdle(page);
 };
-add("c-map-selected", "iphone", ["light", "dark"], selectMarker);
-add("c-map-selected", "desktop", ["light"], selectMarker);
-add("c-map-half", "iphone", ["light"], async (page) => {
-  await openMap(page);
-  // drag the sheet handle up to the half snap
-  const box = await page.locator("section[aria-label$='near you'] .cursor-grab").boundingBox();
-  const x = box.x + box.width / 2;
-  const y = box.y + 12;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  for (let i = 1; i <= 12; i++) await page.mouse.move(x, y - i * 22);
-  await page.mouse.up();
+add("c-map-selected", "iphone", ["light", "dark"], selectMarker, { as: "rafiq", geo: near(AT.skyline, 0.012) });
+add("c-map-selected", "desktop", ["light"], selectMarker, { as: "rafiq", geo: near(AT.skyline, 0.012) });
+add("c-bids", "iphone", ["light", "dark"], goto("/c/bids"), { as: "rafiq" });
+add("c-team", "iphone", ["light", "dark"], goto("/c/team"), { as: "rafiq" });
+add("c-team", "desktop", ["light"], goto("/c/team"), { as: "rafiq" });
+add("c-team-add", "iphone", ["light"], async (page) => {
+  await goto("/c/team")(page);
+  await page.getByRole("button", { name: /Add worker/ }).first().click();
   await wait(900);
-});
-// Real geolocation 1.2 km away (no dev toggle).
+}, { as: "rafiq" });
+add("c-profile", "iphone", ["light", "dark"], goto("/c/profile"), { as: "rafiq" });
+
+// Today (Bengal Tile Works at Palm Grove Villas)
+const inside = near(AT.palmGrove);
+add("c-today", "iphone", ["light", "dark"], goto("/c/today", { maps: true }), { as: "karim", geo: inside });
+add("c-today", "desktop", ["light"], goto("/c/today", { maps: true }), { as: "karim", geo: inside });
 add("c-today-outside", "iphone", ["light", "dark"], async (page) => {
   await goto("/c/today", { maps: true })(page);
   await wait(800);
-}, { geo: "outside" });
+}, { as: "karim", geo: far(AT.palmGrove) });
 add("c-today-denied", "iphone", ["light"], async (page) => {
   await goto("/c/today", { maps: true })(page);
   await wait(500);
-}, { geo: "denied" });
+}, { as: "karim", geo: "denied" });
 const checkIn = async (page, finish) => {
   await goto("/c/today", { maps: true })(page);
   await page.getByRole("button", { name: "Check in", exact: true }).click();
-  await wait(2000);
+  await wait(800);
   await page.setInputFiles("input[type=file]", { name: "site.png", mimeType: "image/png", buffer: photo });
   await wait(600);
   if (finish) {
-    await page.getByRole("button", { name: /Confirm check-in/ }).click();
-    await wait(1200);
+    await page.getByRole("button", { name: /^Confirm check-in/ }).click();
+    await wait(1800);
     await page.evaluate(() => window.scrollTo(0, 0));
     await wait(400);
   }
 };
-add("c-today-photo", "iphone", ["light"], (p) => checkIn(p, false));
-add("c-today-done", "iphone", ["light", "dark"], (p) => checkIn(p, true));
+add("c-today-select", "iphone", ["light", "dark"], (p) => checkIn(p, false), { as: "karim", geo: inside });
+add("c-today-done", "iphone", ["light"], (p) => checkIn(p, true), { as: "karim", geo: inside });
+// After the check-in above, the builder sees it.
+add("b-job-detail", "iphone", ["light", "dark"], (p) => goto(`/b/jobs/${J.tiling}`)(p), { as: "builder" });
+add("b-job-detail", "desktop", ["light"], (p) => goto(`/b/jobs/${J.tiling}`)(p), { as: "builder" });
+add("b-job-detail-bids", "iphone", ["light"], (p) => goto(`/b/jobs/${J.masonry}`)(p), { as: "builder" });
 
 // --- run ---
 await ensureServer();
@@ -295,17 +370,25 @@ const browser = await chromium.launch({
   proxy: proxy ? { server: proxy, bypass: "localhost,127.0.0.1" } : undefined,
   args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
 });
+const tokens = {};
 let n = 0;
 for (const s of shots) {
-  const file = `${s.name}-${s.device}-${s.scheme}`;
+  // The contractor notifications shot reuses the "notifications" name with a "c-" prefix.
+  const base = s.name === "notifications" && s.opts.as === "rafiq" ? "c-notifications" : s.name;
+  const file = `${base}-${s.device}-${s.scheme}`;
   if (ONLY && !file.includes(ONLY)) continue;
+  const geo = s.opts.geo ?? (s.opts.as === "karim" ? near(AT.palmGrove) : near(AT.skyline));
   const ctx = await browser.newContext({
     ...(s.device === "iphone" ? IPHONE : DESKTOP),
     colorScheme: s.scheme,
     locale: "en-IN",
-    permissions: s.opts.geo === "denied" ? [] : ["geolocation"],
-    geolocation: s.opts.geo === "denied" ? undefined : GEO[s.opts.geo ?? "inside"],
+    permissions: geo === "denied" ? [] : ["geolocation"],
+    geolocation: geo === "denied" ? undefined : geo,
   });
+  if (s.opts.as) {
+    tokens[s.opts.as] ??= await sessionFor(PHONE[s.opts.as]);
+    await ctx.addCookies([{ name: "ln_session", value: tokens[s.opts.as], url: BASE, httpOnly: true, sameSite: "Lax" }]);
+  }
   await ctx.route("https://photon.komoot.io/**", (route) =>
     route.fulfill({
       status: 200,
@@ -319,7 +402,6 @@ for (const s of shots) {
   page.on("pageerror", (e) => errors.push(e.message));
   try {
     await s.run(page);
-    // guard: no horizontal overflow
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     if (overflow > 0) console.warn(`  ! ${file}: horizontal overflow ${overflow}px`);
     const full = s.name === "design";
@@ -342,5 +424,6 @@ for (const s of shots) {
   await ctx.close();
 }
 await browser.close();
+await pg.end();
 if (server) process.kill(-server.pid);
 console.log(`${n} screenshots in docs/screenshots/`);
