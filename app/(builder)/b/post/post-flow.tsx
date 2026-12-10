@@ -1,0 +1,505 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { AnimatePresence, motion } from "motion/react";
+import { BedDouble, Check, Hammer, MapPin, Utensils } from "lucide-react";
+import { sites, trades, typicalRate } from "@/lib/mock";
+import type { PayModel, TradeSlug } from "@/lib/types";
+import { cn, daysBetween, formatDay, formatIndian, formatINR } from "@/lib/utils";
+import { LargeTitleNav } from "@/components/ui/large-title-nav";
+import { Button } from "@/components/ui/button";
+import { Stepper } from "@/components/ui/stepper";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { TextField } from "@/components/ui/text-field";
+import { Switch } from "@/components/ui/switch";
+import { InsetGroupedList } from "@/components/ui/list";
+import { Chip } from "@/components/ui/chip";
+import { Card } from "@/components/ui/card";
+import { TradeGrid } from "@/components/domain/trade-tile";
+import { TradeIcon } from "@/components/domain/trade-icon";
+import { StaticMap } from "@/components/domain/static-map";
+import { PriceText } from "@/components/domain/price-text";
+
+const STEPS = ["Trades", "Site and dates", "Pay", "Extras", "Review"] as const;
+
+const payUnits: Record<PayModel, { label: string; unit: string }> = {
+  PER_DAY: { label: "Per day", unit: "/day" },
+  PER_HOUR: { label: "Per hour", unit: "/hr" },
+  FIXED: { label: "Fixed", unit: "total" },
+  PER_SQFT: { label: "Per sq ft", unit: "/sq ft" },
+};
+
+const midRate = (slug: TradeSlug) => {
+  const [lo, hi] = typicalRate(slug);
+  return Math.round((lo + hi) / 2 / 50) * 50;
+};
+
+const slide = {
+  enter: (d: number) => ({ opacity: 0, x: d * 48 }),
+  center: { opacity: 1, x: 0 },
+  exit: (d: number) => ({ opacity: 0, x: d * -48 }),
+};
+
+export function PostJobFlow() {
+  const router = useRouter();
+  const params = useSearchParams();
+  const preset = params.get("trade") as TradeSlug | null;
+  const presetValid = preset && trades.some((t) => t.id === preset) ? preset : null;
+
+  const [step, setStep] = useState(0);
+  const [dir, setDir] = useState(1);
+  const [posting, setPosting] = useState(false);
+  const [posted, setPosted] = useState(false);
+
+  const [heads, setHeads] = useState<Partial<Record<TradeSlug, number>>>(
+    presetValid ? { [presetValid]: 4 } : {},
+  );
+  const [siteId, setSiteId] = useState(sites[0].id);
+  const [start, setStart] = useState("2026-12-14");
+  const [end, setEnd] = useState("2026-12-28");
+  const [hours, setHours] = useState(8);
+  const [payModel, setPayModel] = useState<PayModel>("PER_DAY");
+  const [rates, setRates] = useState<Partial<Record<TradeSlug, string>>>(
+    presetValid ? { [presetValid]: String(midRate(presetValid)) } : {},
+  );
+  const [food, setFood] = useState(true);
+  const [stay, setStay] = useState(false);
+  const [tools, setTools] = useState(true);
+  const [notes, setNotes] = useState("");
+
+  const selected = useMemo(
+    () => trades.filter((t) => (heads[t.id] ?? 0) > 0),
+    [heads],
+  );
+  const headcount = selected.reduce((n, t) => n + (heads[t.id] ?? 0), 0);
+  const days = daysBetween(start, end);
+  const site = sites.find((s) => s.id === siteId) ?? sites[0];
+
+  const rateOf = (slug: TradeSlug) => Number(rates[slug] ?? 0) || 0;
+  const estimate = selected.reduce((sum, t) => {
+    const n = heads[t.id] ?? 0;
+    const r = rateOf(t.id);
+    if (payModel === "PER_DAY") return sum + n * r * days;
+    if (payModel === "PER_HOUR") return sum + n * r * hours * days;
+    if (payModel === "FIXED") return sum + r;
+    return sum;
+  }, 0);
+
+  const setHead = (slug: TradeSlug, n: number) => {
+    setHeads((h) => ({ ...h, [slug]: n }));
+    if (n > 0) setRates((r) => (r[slug] ? r : { ...r, [slug]: String(midRate(slug)) }));
+  };
+  const toggleTrade = (slug: TradeSlug) => {
+    setHead(slug, (heads[slug] ?? 0) > 0 ? 0 : 2);
+  };
+
+  const hint = (slug: TradeSlug) => {
+    const [lo, hi] = typicalRate(slug);
+    if (payModel === "PER_DAY") return `Typical in Kochi: ${formatINR(lo)}–${formatINR(hi)}/day`;
+    if (payModel === "PER_HOUR")
+      return `Typical in Kochi: ${formatINR(Math.round(lo / 8))}–${formatINR(Math.round(hi / 8))}/hr`;
+    if (payModel === "FIXED") return "Total price for the whole scope of work";
+    return "Quote per square foot of finished work";
+  };
+
+  const valid = [
+    selected.length > 0,
+    !!start && !!end && end >= start,
+    selected.length > 0 && selected.every((t) => rateOf(t.id) > 0),
+    true,
+    true,
+  ];
+
+  const go = (n: number) => {
+    setDir(n > step ? 1 : -1);
+    setStep(n);
+    window.scrollTo({ top: 0 });
+  };
+
+  const post = () => {
+    setPosting(true);
+    window.setTimeout(() => {
+      setPosting(false);
+      setPosted(true);
+    }, 900);
+  };
+
+  useEffect(() => {
+    if (!posted) return;
+    const t = window.setTimeout(() => router.push("/b/jobs/j1/bids"), 3600);
+    return () => window.clearTimeout(t);
+  }, [posted, router]);
+
+  if (posted) return <PostedState headcount={headcount} siteName={site.area} />;
+
+  return (
+    <>
+      <LargeTitleNav
+        title="Post a job"
+        large={false}
+        back={{ href: "/b", label: "Cancel" }}
+        containerClassName="max-w-2xl"
+      />
+      <main className="gutter mx-auto w-full max-w-2xl pb-40 pt-2">
+        {/* progress */}
+        <div className="mb-5" role="group" aria-label={`Step ${step + 1} of ${STEPS.length}: ${STEPS[step]}`}>
+          <div className="mb-2 flex items-center justify-between text-footnote font-medium text-label-2">
+            <span>
+              Step {step + 1} of {STEPS.length}
+            </span>
+            <span>{STEPS[step]}</span>
+          </div>
+          <div className="flex gap-1.5">
+            {STEPS.map((s, i) => (
+              <span key={s} className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-fill-strong">
+                <motion.span
+                  className="absolute inset-0 origin-left rounded-full bg-primary"
+                  initial={false}
+                  animate={{ scaleX: i <= step ? 1 : 0 }}
+                  transition={{ type: "spring", stiffness: 260, damping: 30 }}
+                />
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <AnimatePresence mode="wait" custom={dir} initial={false}>
+          <motion.div
+            key={step}
+            custom={dir}
+            variants={slide}
+            initial="enter"
+            animate="center"
+            exit="exit"
+            transition={{ type: "spring", stiffness: 380, damping: 36, duration: 0.25 }}
+          >
+            {step === 0 && (
+              <section>
+                <h1 className="text-title-1">Who do you need?</h1>
+                <p className="mb-5 mt-1 text-callout text-label-2">
+                  Pick one or more trades, then set how many of each.
+                </p>
+                <TradeGrid
+                  onSelect={(t) => toggleTrade(t.id)}
+                  selected={selected.map((t) => t.id)}
+                />
+                {selected.length > 0 && (
+                  <div className="mt-6">
+                    <h2 className="mb-2 px-1 text-footnote font-medium uppercase tracking-wide text-label-2">
+                      Headcount · {headcount} {headcount === 1 ? "worker" : "workers"}
+                    </h2>
+                    <InsetGroupedList>
+                      {selected.map((t) => (
+                        <div
+                          key={t.id}
+                          className="relative flex min-h-[64px] items-center gap-3 py-2 pl-4 pr-3 after:absolute after:bottom-0 after:left-[68px] after:right-0 after:h-px after:bg-separator after:content-[''] last:after:hidden"
+                        >
+                          <TradeIcon trade={t.id} size="sm" />
+                          <span className="flex-1 text-body font-medium">{t.nameEn}</span>
+                          <Stepper
+                            label={`${t.nameEn} headcount`}
+                            value={heads[t.id] ?? 0}
+                            min={0}
+                            max={99}
+                            onChange={(v) => setHead(t.id, v)}
+                          />
+                        </div>
+                      ))}
+                    </InsetGroupedList>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {step === 1 && (
+              <section className="space-y-6">
+                <div>
+                  <h1 className="text-title-1">Where and when?</h1>
+                  <p className="mt-1 text-callout text-label-2">Choose the site and your working dates.</p>
+                </div>
+                <div className="overflow-hidden rounded-card shadow-card">
+                  <StaticMap
+                    className="h-52"
+                    pins={sites.map((s) => ({
+                      id: s.id,
+                      x: s.map.x,
+                      y: s.map.y + 22,
+                      label: s.area,
+                      selected: s.id === siteId,
+                    }))}
+                    onPinClick={setSiteId}
+                  />
+                </div>
+                <div role="radiogroup" aria-label="Site">
+                  <InsetGroupedList>
+                    {sites.map((s) => {
+                      const on = s.id === siteId;
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={on}
+                          onClick={() => setSiteId(s.id)}
+                          className="relative flex min-h-[64px] w-full items-center gap-3 py-2 pl-4 pr-4 text-left outline-none after:absolute after:bottom-0 after:left-4 after:right-0 after:h-px after:bg-separator after:content-[''] last:after:hidden active:bg-fill"
+                        >
+                          <span
+                            className={cn(
+                              "grid size-[22px] shrink-0 place-items-center rounded-full border-2",
+                              on ? "border-primary bg-primary text-white" : "border-label-3",
+                            )}
+                          >
+                            {on && <Check className="size-3.5" strokeWidth={3.5} aria-hidden />}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-body font-medium">{s.name}</span>
+                            <span className="block truncate text-footnote text-label-2">{s.address}</span>
+                          </span>
+                          <MapPin className="size-5 shrink-0 text-label-3" aria-hidden />
+                        </button>
+                      );
+                    })}
+                  </InsetGroupedList>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <DateField label="Start date" value={start} onChange={setStart} />
+                  <DateField label="End date" value={end} min={start} onChange={setEnd} />
+                </div>
+                {end < start && <p className="-mt-3 px-1 text-footnote text-danger-ink">End date must be after the start date.</p>}
+
+                <Card className="flex items-center justify-between">
+                  <div>
+                    <div className="text-body font-medium">Working hours per day</div>
+                    <div className="text-footnote text-label-2">{days} working days in total</div>
+                  </div>
+                  <Stepper label="hours per day" value={hours} min={4} max={12} onChange={setHours} format={(v) => `${v}h`} />
+                </Card>
+              </section>
+            )}
+
+            {step === 2 && (
+              <section className="space-y-6">
+                <div>
+                  <h1 className="text-title-1">How will you pay?</h1>
+                  <p className="mt-1 text-callout text-label-2">Teams bid against your rate.</p>
+                </div>
+                <SegmentedControl
+                  label="Pay model"
+                  value={payModel}
+                  onChange={setPayModel}
+                  options={(Object.keys(payUnits) as PayModel[]).map((k) => ({ value: k, label: payUnits[k].label }))}
+                />
+                <div className="space-y-4">
+                  {selected.map((t) => (
+                    <TextField
+                      key={t.id}
+                      label={`${t.nameEn} · ${heads[t.id]} ${heads[t.id] === 1 ? "worker" : "workers"}`}
+                      prefix="₹"
+                      suffix={payUnits[payModel].unit}
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      value={rates[t.id] ?? ""}
+                      placeholder="0"
+                      onChange={(e) => setRates((r) => ({ ...r, [t.id]: e.target.value.replace(/\D/g, "") }))}
+                      hint={hint(t.id)}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {step === 3 && (
+              <section className="space-y-6">
+                <div>
+                  <h1 className="text-title-1">Anything extra?</h1>
+                  <p className="mt-1 text-callout text-label-2">Teams bid better when they know what to expect.</p>
+                </div>
+                <InsetGroupedList>
+                  <SwitchRow icon={Utensils} color="#D97706" title="Food provided" sub="Lunch and tea on site" checked={food} onChange={setFood} />
+                  <SwitchRow icon={BedDouble} color="#2563EB" title="Stay provided" sub="Accommodation for the crew" checked={stay} onChange={setStay} />
+                  <SwitchRow icon={Hammer} color="#7C3AED" title="Tools provided" sub="Scaffolding and power tools" checked={tools} onChange={setTools} />
+                </InsetGroupedList>
+                <TextField
+                  label="Notes for teams (optional)"
+                  multiline
+                  rows={4}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Floors, material availability, safety requirements…"
+                />
+              </section>
+            )}
+
+            {step === 4 && (
+              <section className="space-y-5">
+                <div>
+                  <h1 className="text-title-1">Review and post</h1>
+                  <p className="mt-1 text-callout text-label-2">Teams nearby are notified right away.</p>
+                </div>
+                <Card className="space-y-4 p-5">
+                  <div className="space-y-3">
+                    {selected.map((t) => (
+                      <div key={t.id} className="flex items-center gap-3">
+                        <TradeIcon trade={t.id} size="sm" />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-body font-medium">
+                            {heads[t.id]} × {t.nameEn}
+                          </div>
+                        </div>
+                        <PriceText amount={rateOf(t.id)} unit={payUnits[payModel].unit} size="md" />
+                      </div>
+                    ))}
+                  </div>
+                  <hr className="border-separator" />
+                  <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-callout">
+                    <dt className="text-label-2">Site</dt>
+                    <dd className="text-right font-medium">{site.name}, {site.area}</dd>
+                    <dt className="text-label-2">Dates</dt>
+                    <dd className="text-right font-medium">
+                      {formatDay(start)} – {formatDay(end)} ({days} days)
+                    </dd>
+                    <dt className="text-label-2">Hours</dt>
+                    <dd className="text-right font-medium">{hours} hours/day</dd>
+                  </dl>
+                  <div className="flex flex-wrap gap-1.5">
+                    {food && <Chip icon={Utensils}>Food</Chip>}
+                    {stay && <Chip icon={BedDouble}>Stay</Chip>}
+                    {tools && <Chip icon={Hammer}>Tools</Chip>}
+                    {!food && !stay && !tools && <Chip>No extras</Chip>}
+                  </div>
+                  {notes && <p className="rounded-input bg-fill p-3 text-subhead text-label-2">{notes}</p>}
+                </Card>
+                <Card className="border border-teal/30 bg-teal-tint p-5 shadow-none">
+                  <div className="text-footnote font-medium uppercase tracking-wide text-label-2">
+                    Estimated total
+                  </div>
+                  {estimate > 0 ? (
+                    <>
+                      <PriceText amount={estimate} size="xl" tone="teal" className="mt-1" />
+                      <p className="mt-1 text-footnote text-label-2">
+                        {headcount} workers · {days} days
+                        {payModel === "PER_HOUR" ? ` · ${hours} h/day` : ""}. Final amount follows the accepted bid.
+                      </p>
+                    </>
+                  ) : (
+                    <p className="mt-1 text-callout text-label-2">
+                      Billed on measured area (₹{formatIndian(selected.reduce((s, t) => s + rateOf(t.id), 0))} per sq ft combined).
+                    </p>
+                  )}
+                </Card>
+              </section>
+            )}
+          </motion.div>
+        </AnimatePresence>
+      </main>
+
+      {/* sticky action bar */}
+      <div className="glass fixed inset-x-0 bottom-0 z-40 border-t border-separator lg:left-[var(--sidebar-w)]">
+        <div className="gutter mx-auto flex w-full max-w-2xl gap-3 pb-[max(12px,env(safe-area-inset-bottom))] pt-3">
+          {step > 0 && (
+            <Button variant="gray" onClick={() => go(step - 1)} className="w-[104px]">
+              Back
+            </Button>
+          )}
+          {step < STEPS.length - 1 ? (
+            <Button fullWidth disabled={!valid[step]} onClick={() => go(step + 1)}>
+              Continue
+            </Button>
+          ) : (
+            <Button fullWidth loading={posting} onClick={post}>
+              Post job
+            </Button>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function DateField({
+  label,
+  value,
+  min,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  min?: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <label className="block">
+      <span className="mb-1.5 block px-1 text-footnote font-medium text-label-2">{label}</span>
+      <input
+        type="date"
+        value={value}
+        min={min}
+        onChange={(e) => onChange(e.target.value)}
+        className="h-[52px] w-full min-w-0 rounded-[12px] bg-card px-3 text-[17px] text-label ring-1 ring-inset ring-separator outline-none focus:ring-2 focus:ring-primary"
+      />
+    </label>
+  );
+}
+
+function SwitchRow({
+  icon: Icon,
+  color,
+  title,
+  sub,
+  checked,
+  onChange,
+}: {
+  icon: typeof Utensils;
+  color: string;
+  title: string;
+  sub: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+}) {
+  return (
+    <div className="relative flex min-h-[64px] items-center gap-3 py-2 pl-4 pr-3 after:absolute after:bottom-0 after:left-[60px] after:right-0 after:h-px after:bg-separator after:content-[''] last:after:hidden">
+      <span className="grid size-8 shrink-0 place-items-center rounded-[8px] text-white" style={{ background: color }}>
+        <Icon className="size-[18px]" aria-hidden />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-body">{title}</span>
+        <span className="block text-footnote text-label-2">{sub}</span>
+      </span>
+      <Switch label={title} checked={checked} onCheckedChange={onChange} />
+    </div>
+  );
+}
+
+function PostedState({ headcount, siteName }: { headcount: number; siteName: string }) {
+  return (
+    <main className="grid min-h-dvh place-items-center px-6 pb-safe pt-safe lg:pl-0">
+      <div className="flex max-w-sm flex-col items-center text-center">
+        <motion.div
+          initial={{ scale: 0.4, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={{ type: "spring", stiffness: 260, damping: 16 }}
+          className="grid size-24 place-items-center rounded-full bg-teal text-white shadow-[0_12px_32px_rgba(15,118,110,0.35)]"
+        >
+          <svg viewBox="0 0 24 24" className="size-12" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <motion.path
+              d="M5 12.5l4.5 4.5L19 7.5"
+              initial={{ pathLength: 0 }}
+              animate={{ pathLength: 1 }}
+              transition={{ delay: 0.25, duration: 0.45, ease: "easeOut" }}
+            />
+          </svg>
+        </motion.div>
+        <h1 className="mt-6 text-title-1">Job posted</h1>
+        <p className="mt-2 text-body text-label-2">
+          Notifying teams near {siteName} for {headcount} {headcount === 1 ? "worker" : "workers"}…
+        </p>
+        <Button href="/b/jobs/j1/bids" className="mt-8" size="lg">
+          View bids
+        </Button>
+        <p className="mt-3 text-footnote text-label-3">Taking you to your bids…</p>
+      </div>
+    </main>
+  );
+}
