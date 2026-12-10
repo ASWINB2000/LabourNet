@@ -74,6 +74,23 @@ enum CheckKind {
   CHECK_OUT
 }
 
+/// Set only on supervisor-method checks (face failed, no face profile, or opted out). Null for face-verified checks.
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/// OPEN = window running; PASSED = every picked worker face-verified; FAILED = finished but someone needed supervisor
+/// approval; MISSED = the window closed before the scans were done; SKIPPED = nobody was on site when it opened.
+enum SpotCheckStatus {
+  OPEN
+  PASSED
+  FAILED
+  MISSED
+  SKIPPED
+}
+
 model User {
   id        String   @id @default(cuid())
   phone     String   @unique
@@ -189,12 +206,19 @@ model Job {
   toolsProvided Boolean   @default(false)
   /// Set by "Rebook this team": the job appears first in that team's feed with an Invited badge.
   invitedTeamId String?
+  /// Local shift hours (IST, "HH:MM"). Drives spot-check windows and the 30-minute no-show alert.
+  shiftStart    String    @default("08:00")
+  shiftEnd      String    @default("17:00")
+  /// Set on a replacement job created from a no-show alert; points at the job that was short-staffed.
+  parentJobId   String?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
   company      Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
   site         Site             @relation(fields: [siteId], references: [id])
   invitedTeam  Team?            @relation("InvitedTeam", fields: [invitedTeamId], references: [id], onDelete: SetNull)
+  parentJob    Job?             @relation("Replacement", fields: [parentJobId], references: [id], onDelete: SetNull)
+  replacements Job[]            @relation("Replacement")
   requirements JobRequirement[]
   attachments  JobAttachment[]
   bids         Bid[]
@@ -204,6 +228,7 @@ model Job {
   @@index([siteId])
   @@index([status, startDate])
   @@index([invitedTeamId])
+  @@index([parentJobId])
 }
 
 model JobRequirement {
@@ -276,16 +301,19 @@ model Worker {
   athidhiVerified Boolean   @default(false)
   /// Roster availability toggle
   available       Boolean   @default(true)
+  /// The worker declined face check-in; the supervisor approves their attendance instead.
+  faceOptOut      Boolean   @default(false)
   createdAt       DateTime  @default(now())
 
-  user        User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
-  trade       Trade              @relation(fields: [tradeId], references: [id])
-  teams       TeamMember[]
-  bids        Bid[]
-  engagements Engagement[]
-  assignments EngagementWorker[]
-  presence    PresenceCheck[]
-  faceProfile FaceProfile?
+  user         User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
+  trade        Trade              @relation(fields: [tradeId], references: [id])
+  teams        TeamMember[]
+  bids         Bid[]
+  engagements  Engagement[]
+  assignments  EngagementWorker[]
+  presence     PresenceCheck[]
+  faceProfile  FaceProfile?
+  faceAttempts FaceAttempt[]
 
   @@index([tradeId])
 }
@@ -343,6 +371,9 @@ model Engagement {
   milestones    Milestone[]
   presence      PresenceCheck[]
   confirmations DailyConfirmation[]
+  spotChecks    SpotCheck[]
+  faceAttempts  FaceAttempt[]
+  noShowAlerts  NoShowAlert[]
   payments      Payment[]
   ratings       Rating[]
   disputes      Dispute[]
@@ -384,8 +415,10 @@ model Milestone {
 model FaceProfile {
   id         String   @id @default(cuid())
   workerId   String   @unique
-  /// Encrypted face embedding (step 4)
+  /// AES-256-GCM(iv | tag | ciphertext) of the Float32 embedding (lib/face/crypto.ts). Never sent to a client.
   embedding  Bytes
+  /// Embedding model, so profiles can be re-enrolled when the model changes
+  model      String   @default("human-faceres-1024")
   enrolledAt DateTime
   consentAt  DateTime
 
@@ -393,13 +426,13 @@ model FaceProfile {
 }
 
 model PresenceCheck {
-  id             String    @id @default(cuid())
+  id             String          @id @default(cuid())
   engagementId   String
   workerId       String
   kind           CheckKind
   /// Calendar day of the check in Asia/Kolkata, used for per-day grouping
-  date           DateTime  @db.Date
-  at             DateTime  @default(now())
+  date           DateTime        @db.Date
+  at             DateTime        @default(now())
   lat            Float
   lng            Float
   accuracyM      Float
@@ -409,14 +442,75 @@ model PresenceCheck {
   livenessPassed Boolean?
   /// Storage key of the group photo (30-day retention)
   photoUrl       String?
-  /// gps | face | supervisor | site_code
-  method         String    @default("gps")
+  /// gps (step 3, legacy) | face | supervisor | site_code
+  method         String          @default("gps")
+  approvalStatus ApprovalStatus?
+  approvedById   String?
+  approvedAt     DateTime?
+  spotCheckId    String?
+
+  engagement Engagement @relation(fields: [engagementId], references: [id], onDelete: Cascade)
+  worker     Worker     @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  spotCheck  SpotCheck? @relation(fields: [spotCheckId], references: [id], onDelete: SetNull)
+
+  @@index([spotCheckId])
+  @@index([engagementId, date])
+  @@index([workerId, date])
+}
+
+/// One random spot-check window for an engagement on a day. Times come from lib/attendance/spot-checks.ts;
+/// the rows are created lazily when a window opens, and the server picks who must scan.
+model SpotCheck {
+  id           String          @id @default(cuid())
+  engagementId String
+  date         DateTime        @db.Date
+  slot         Int
+  opensAt      DateTime
+  closesAt     DateTime
+  status       SpotCheckStatus @default(OPEN)
+  /// Workers the server picked (2-3 of those checked in at the time the window opened)
+  workerIds    String[]
+  completedAt  DateTime?
+  createdAt    DateTime        @default(now())
+
+  engagement Engagement      @relation(fields: [engagementId], references: [id], onDelete: Cascade)
+  checks     PresenceCheck[]
+
+  @@unique([engagementId, date, slot])
+  @@index([status, closesAt])
+}
+
+/// One failed or successful face attempt, for rate limiting (max 3 per worker per check). No embeddings or images.
+model FaceAttempt {
+  id           String    @id @default(cuid())
+  engagementId String
+  workerId     String
+  kind         CheckKind
+  date         DateTime  @db.Date
+  spotCheckId  String?
+  ok           Boolean
+  score        Float?
+  createdAt    DateTime  @default(now())
 
   engagement Engagement @relation(fields: [engagementId], references: [id], onDelete: Cascade)
   worker     Worker     @relation(fields: [workerId], references: [id], onDelete: Cascade)
 
-  @@index([engagementId, date])
-  @@index([workerId, date])
+  @@index([engagementId, workerId, date, kind])
+}
+
+/// Raised once per engagement per day when fewer people checked in than were assigned, 30 minutes after shift start.
+model NoShowAlert {
+  id               String   @id @default(cuid())
+  engagementId     String
+  date             DateTime @db.Date
+  assigned         Int
+  missing          Int
+  replacementJobId String?
+  createdAt        DateTime @default(now())
+
+  engagement Engagement @relation(fields: [engagementId], references: [id], onDelete: Cascade)
+
+  @@unique([engagementId, date])
 }
 
 model DailyConfirmation {
