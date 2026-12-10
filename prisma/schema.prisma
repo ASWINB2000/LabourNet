@@ -1,0 +1,342 @@
+// LabourNet data model (first cut, translated from docs/MVP_PLAN.md section 5).
+// Money is stored as integer paise. Nearby-job queries will use PostGIS through raw SQL.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  BUILDER
+  CONTRACTOR
+  WORKER
+  ADMIN
+}
+
+enum PayModel {
+  PER_DAY
+  PER_HOUR
+  FIXED
+  PER_SQFT
+}
+
+enum JobStatus {
+  DRAFT
+  OPEN
+  BIDDING
+  CONFIRMED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  DISPUTED
+}
+
+enum KycStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum BidStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  WITHDRAWN
+}
+
+enum MilestoneStatus {
+  PENDING
+  SUBMITTED
+  APPROVED
+  PAID
+}
+
+enum PayDir {
+  COLLECT
+  PAYOUT
+  REFUND
+}
+
+model User {
+  id        String   @id @default(cuid())
+  phone     String   @unique
+  name      String?
+  locale    String   @default("en")
+  role      Role
+  createdAt DateTime @default(now())
+
+  companies    Company[]
+  teamsLed     Team[]
+  worker       Worker?
+  kycDocuments KycDocument[]
+  ratingsGiven Rating[]      @relation("RatingFrom")
+  ratingsGot   Rating[]      @relation("RatingTo")
+  disputes     Dispute[]
+}
+
+model Company {
+  id      String  @id @default(cuid())
+  ownerId String
+  name    String
+  gstin   String?
+
+  owner User  @relation(fields: [ownerId], references: [id])
+  sites Site[]
+  jobs  Job[]
+
+  @@index([ownerId])
+}
+
+model Site {
+  id         String @id @default(cuid())
+  companyId  String
+  name       String
+  address    String
+  lat        Float
+  lng        Float
+  geofenceM  Int    @default(200)
+
+  company Company @relation(fields: [companyId], references: [id])
+  jobs    Job[]
+
+  @@index([companyId])
+}
+
+model Trade {
+  id     String @id
+  slug   String @unique
+  nameEn String
+  nameMl String
+  nameHi String
+  nameBn String
+  icon   String
+
+  requirements JobRequirement[]
+  workers      Worker[]
+}
+
+model Job {
+  id           String    @id @default(cuid())
+  companyId    String
+  siteId       String
+  title        String
+  description  String?
+  startDate    DateTime
+  endDate      DateTime
+  hoursPerDay  Int
+  payModel     PayModel
+  status       JobStatus
+  foodProvided Boolean   @default(false)
+  stayProvided Boolean   @default(false)
+  createdAt    DateTime  @default(now())
+
+  company      Company          @relation(fields: [companyId], references: [id])
+  site         Site             @relation(fields: [siteId], references: [id])
+  requirements JobRequirement[]
+  bids         Bid[]
+  engagement   Engagement?
+
+  @@index([companyId])
+  @@index([siteId])
+  @@index([status, startDate])
+}
+
+model JobRequirement {
+  id        String @id @default(cuid())
+  jobId     String
+  tradeId   String
+  headcount Int
+  /// Rate in paise
+  rate      Int
+
+  job   Job   @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  trade Trade @relation(fields: [tradeId], references: [id])
+
+  @@index([jobId])
+  @@index([tradeId])
+}
+
+model Team {
+  id        String    @id @default(cuid())
+  leadId    String
+  name      String
+  kycStatus KycStatus @default(PENDING)
+  baseLat   Float
+  baseLng   Float
+  rating    Float     @default(0)
+  jobsDone  Int       @default(0)
+
+  lead        User         @relation(fields: [leadId], references: [id])
+  members     TeamMember[]
+  bids        Bid[]
+  engagements Engagement[]
+
+  @@index([leadId])
+}
+
+model Worker {
+  id        String    @id @default(cuid())
+  userId    String?   @unique
+  name      String
+  phone     String
+  tradeId   String
+  yearsExp  Int?
+  kycStatus KycStatus @default(PENDING)
+
+  user        User?        @relation(fields: [userId], references: [id])
+  trade       Trade        @relation(fields: [tradeId], references: [id])
+  teams       TeamMember[]
+  bids        Bid[]
+  engagements Engagement[]
+  attendance  Attendance[]
+
+  @@index([tradeId])
+}
+
+model TeamMember {
+  teamId   String
+  workerId String
+
+  team   Team   @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@id([teamId, workerId])
+  @@index([workerId])
+}
+
+model Bid {
+  id        String    @id @default(cuid())
+  jobId     String
+  teamId    String?
+  workerId  String?
+  /// Amount in paise
+  amount    Int
+  crewSize  Int
+  note      String?
+  status    BidStatus @default(PENDING)
+  createdAt DateTime  @default(now())
+
+  job    Job     @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  team   Team?   @relation(fields: [teamId], references: [id])
+  worker Worker? @relation(fields: [workerId], references: [id])
+
+  @@index([jobId, status])
+  @@index([teamId])
+  @@index([workerId])
+}
+
+model Engagement {
+  id           String  @id @default(cuid())
+  jobId        String  @unique
+  teamId       String?
+  workerId     String?
+  /// Agreed amount in paise
+  agreedAmount Int
+
+  job        Job          @relation(fields: [jobId], references: [id])
+  team       Team?        @relation(fields: [teamId], references: [id])
+  worker     Worker?      @relation(fields: [workerId], references: [id])
+  milestones Milestone[]
+  attendance Attendance[]
+  payments   Payment[]
+  ratings    Rating[]
+  disputes   Dispute[]
+
+  @@index([teamId])
+  @@index([workerId])
+}
+
+model Milestone {
+  id           String          @id @default(cuid())
+  engagementId String
+  title        String
+  /// Amount in paise
+  amount       Int
+  status       MilestoneStatus @default(PENDING)
+  photoUrls    String[]
+  approvedAt   DateTime?
+
+  engagement Engagement @relation(fields: [engagementId], references: [id], onDelete: Cascade)
+
+  @@index([engagementId])
+}
+
+model Attendance {
+  id              String   @id @default(cuid())
+  engagementId    String
+  workerId        String
+  date            DateTime
+  checkInAt       DateTime
+  checkInLat      Float
+  checkInLng      Float
+  photoUrl        String
+  insideGeofence  Boolean
+
+  engagement Engagement @relation(fields: [engagementId], references: [id], onDelete: Cascade)
+  worker     Worker     @relation(fields: [workerId], references: [id])
+
+  @@index([engagementId, date])
+  @@index([workerId])
+}
+
+model Payment {
+  id           String   @id @default(cuid())
+  engagementId String
+  direction    PayDir
+  /// Amount in paise
+  amount       Int
+  status       String
+  razorpayRef  String?
+  createdAt    DateTime @default(now())
+
+  engagement Engagement @relation(fields: [engagementId], references: [id])
+
+  @@index([engagementId])
+}
+
+model Rating {
+  id           String  @id @default(cuid())
+  engagementId String
+  fromUserId   String
+  toUserId     String
+  stars        Int
+  tags         String[]
+  comment      String?
+
+  engagement Engagement @relation(fields: [engagementId], references: [id])
+  from       User       @relation("RatingFrom", fields: [fromUserId], references: [id])
+  to         User       @relation("RatingTo", fields: [toUserId], references: [id])
+
+  @@index([engagementId])
+  @@index([toUserId])
+}
+
+model KycDocument {
+  id          String    @id @default(cuid())
+  ownerUserId String
+  type        String
+  url         String
+  status      KycStatus @default(PENDING)
+
+  owner User @relation(fields: [ownerUserId], references: [id])
+
+  @@index([ownerUserId])
+}
+
+model Dispute {
+  id           String  @id @default(cuid())
+  engagementId String
+  raisedById   String
+  reason       String
+  status       String
+  resolution   String?
+
+  engagement Engagement @relation(fields: [engagementId], references: [id])
+  raisedBy   User       @relation(fields: [raisedById], references: [id])
+
+  @@index([engagementId])
+  @@index([raisedById])
+}

@@ -1,0 +1,111 @@
+export type TradeSlug =
+  | "mason"
+  | "helper"
+  | "plasterer"
+  | "tiler"
+  | "bar-bender"
+  | "carpenter"
+  | "painter"
+  | "electrician"
+  | "plumber";
+
+export interface Trade {
+  id: TradeSlug;
+  slug: TradeSlug;
+  nameEn: string;
+  nameMl: string;
+  nameHi: string;
+  nameBn: string;
+  /** Typical Kochi daily wage range in rupees */
+  typical: [number, number];
+  /** CSS colour used to tint the icon tile */
+  tint: string;
+}
+
+export type PayModel = "PER_DAY" | "PER_HOUR" | "FIXED" | "PER_SQFT";
+export type JobStatus = "OPEN" | "BIDDING" | "CONFIRMED" | "IN_PROGRESS" | "COMPLETED";
+
+export interface Company {
+  id: string;
+  name: string;
+  city: string;
+  rating: number;
+  verified: boolean;
+}
+
+export interface Site {
+  id: string;
+  name: string;
+  area: string;
+  address: string;
+  /** Position on the stylised map, in percent */
+  map: { x: number; y: number };
+}
+
+export interface JobRequirement {
+  tradeId: TradeSlug;
+  headcount: number;
+  /** Rupees per unit of payModel */
+  rate: number;
+}
+
+export interface Job {
+  id: string;
+  title: string;
+  companyId: string;
+  builder: { name: string; rating: number; verified: boolean };
+  site: Site;
+  distanceKm: number;
+  requirements: JobRequirement[];
+  startDate: string;
+  endDate: string;
+  hoursPerDay: number;
+  payModel: PayModel;
+  status: JobStatus;
+  food: boolean;
+  stay: boolean;
+  tools: boolean;
+  notes?: string;
+  bidsCount: number;
+  postedAgo: string;
+  /** Today's attendance, for jobs in progress */
+  attendance?: { present: number; total: number };
+  progress?: number;
+}
+
+export interface CrewMember {
+  name: string;
+  tradeId: TradeSlug;
+  years: number;
+  lang?: string;
+}
+
+export interface Review {
+  author: string;
+  company: string;
+  stars: number;
+  text: string;
+  when: string;
+}
+
+export interface Bid {
+  id: string;
+  jobId: string;
+  teamName: string;
+  lead: string;
+  verified: boolean;
+  rating: number;
+  reviewCount: number;
+  jobsDone: number;
+  yearsExp: number;
+  distanceKm: number;
+  /** Rupees per day per worker */
+  rate: number;
+  crewSize: number;
+  match: number;
+  note: string;
+  base: string;
+  languages: string[];
+  crew: CrewMember[];
+  reviews: Review[];
+}
