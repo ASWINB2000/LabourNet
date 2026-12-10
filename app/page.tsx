@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { motion } from "motion/react";
 import { Building2, Check, ChevronRight, HardHat, Users } from "lucide-react";
-import { languages } from "@/lib/mock";
+import { languages } from "@/lib/languages";
 import { cn } from "@/lib/utils";
 import { LogoMark } from "@/components/ui/logo";
 import { StatusPill } from "@/components/ui/status-pill";

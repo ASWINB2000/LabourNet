@@ -2,7 +2,8 @@
 
 import { CalendarDays, MapPin, Navigation, Users, Utensils, BedDouble } from "lucide-react";
 import type { Job, JobStatus } from "@/lib/types";
-import { headlineRate, totalHeadcount, tradeById } from "@/lib/mock";
+import { headlineRate, totalHeadcount } from "@/lib/job-utils";
+import { tradeById } from "@/lib/trades";
 import { cn, formatDay } from "@/lib/utils";
 import { CardButton } from "@/components/ui/card";
 import { Chip } from "@/components/ui/chip";
@@ -17,6 +18,7 @@ const statusMap: Record<JobStatus, { label: string; tone: Tone }> = {
   CONFIRMED: { label: "Team confirmed", tone: "teal" },
   IN_PROGRESS: { label: "In progress", tone: "success" },
   COMPLETED: { label: "Completed", tone: "neutral" },
+  CANCELLED: { label: "Cancelled", tone: "danger" },
 };
 
 export function jobStatusPill(status: JobStatus) {

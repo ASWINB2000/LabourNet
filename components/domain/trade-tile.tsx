@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { motion } from "motion/react";
 import type { Trade } from "@/lib/types";
-import { trades } from "@/lib/mock";
+import { trades } from "@/lib/trades";
 import { cn } from "@/lib/utils";
 import { pressSpring } from "@/components/ui/button";
 import { TradeIcon } from "./trade-icon";

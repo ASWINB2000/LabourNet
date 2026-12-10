@@ -12,7 +12,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { TradeSlug } from "@/lib/types";
-import { tradeById } from "@/lib/mock";
+import { tradeById } from "@/lib/trades";
 import { cn } from "@/lib/utils";
 
 export const tradeIcons: Record<TradeSlug, LucideIcon> = {

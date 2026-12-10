@@ -2,7 +2,7 @@
 
 import { Briefcase, Calendar, MapPin, Star } from "lucide-react";
 import type { Bid } from "@/lib/types";
-import { tradeById } from "@/lib/mock";
+import { tradeById } from "@/lib/trades";
 import { Avatar } from "@/components/ui/avatar";
 import { RatingStars } from "@/components/ui/rating-stars";
 import { VerifiedBadge } from "@/components/ui/status-pill";

@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { BedDouble, CalendarDays, Clock, Hammer, MapPin, Navigation, Utensils } from "lucide-react";
 import type { Job } from "@/lib/types";
-import { headlineRate, tradeById } from "@/lib/mock";
+import { headlineRate } from "@/lib/job-utils";
+import { tradeById } from "@/lib/trades";
 import { daysBetween, formatDay, formatINR } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";

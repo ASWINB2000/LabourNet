@@ -1,26 +1,14 @@
-import type { Bid, Company, Job, Site, Trade, TradeSlug } from "./types";
+import type { Bid, Company, Job, Site, TradeSlug } from "./types";
 import { haversineKm } from "./geo/distance";
+import { trades, tradeById, typicalRate } from "./trades";
+import { headlineRate, totalHeadcount } from "./job-utils";
 
-export const trades: Trade[] = [
-  { id: "mason", slug: "mason", nameEn: "Mason", nameMl: "മേസൺ", nameHi: "राजमिस्त्री", nameBn: "রাজমিস্ত্রি", typical: [950, 1100], tint: "#EA580C" },
-  { id: "helper", slug: "helper", nameEn: "Helper", nameMl: "സഹായി", nameHi: "हेल्पर", nameBn: "হেল্পার", typical: [700, 850], tint: "#0284C7" },
-  { id: "plasterer", slug: "plasterer", nameEn: "Plasterer", nameMl: "പ്ലാസ്റ്ററർ", nameHi: "प्लास्टर मिस्त्री", nameBn: "প্লাস্টার মিস্ত্রি", typical: [850, 1000], tint: "#B45309" },
-  { id: "tiler", slug: "tiler", nameEn: "Tiler", nameMl: "ടൈലർ", nameHi: "टाइल मिस्त्री", nameBn: "টাইল মিস্ত্রি", typical: [950, 1150], tint: "#0F766E" },
-  { id: "bar-bender", slug: "bar-bender", nameEn: "Bar bender", nameMl: "ബാർ ബെൻഡർ", nameHi: "बार बेंडर", nameBn: "বার বেন্ডার", typical: [900, 1050], tint: "#7C3AED" },
-  { id: "carpenter", slug: "carpenter", nameEn: "Carpenter", nameMl: "ആശാരി", nameHi: "बढ़ई", nameBn: "কাঠমিস্ত্রি", typical: [1000, 1250], tint: "#CA8A04" },
-  { id: "painter", slug: "painter", nameEn: "Painter", nameMl: "പെയിന്റർ", nameHi: "पेंटर", nameBn: "রং মিস্ত্রি", typical: [800, 950], tint: "#E11D48" },
-  { id: "electrician", slug: "electrician", nameEn: "Electrician", nameMl: "ഇലക്ട്രീഷ്യൻ", nameHi: "इलेक्ट्रीशियन", nameBn: "ইলেকট্রিশিয়ান", typical: [950, 1200], tint: "#2563EB" },
-  { id: "plumber", slug: "plumber", nameEn: "Plumber", nameMl: "പ്ലംബർ", nameHi: "प्लंबर", nameBn: "প্লাম্বার", typical: [900, 1100], tint: "#16A34A" },
-];
+export { trades, tradeById, typicalRate, headlineRate, totalHeadcount };
 
-export const tradeById = (id: TradeSlug): Trade => trades.find((t) => t.id === id) ?? trades[0];
 
-export const languages = [
-  { id: "en", label: "English", native: "English", glyph: "A" },
-  { id: "ml", label: "Malayalam", native: "മലയാളം", glyph: "മ" },
-  { id: "hi", label: "Hindi", native: "हिन्दी", glyph: "अ" },
-  { id: "bn", label: "Bengali", native: "বাংলা", glyph: "অ" },
-] as const;
+
+
+
 
 export const company: Company = {
   id: "co1",
@@ -271,13 +259,6 @@ export const getJob = (id: string) => jobs.find((j) => j.id === id);
 export const myJobs = jobs.filter((j) => j.companyId === company.id);
 export const feedJobs = jobs.filter((j) => j.status === "OPEN" || j.status === "BIDDING");
 
-/** The headline rate of a job: the highest-paid trade. */
-export function headlineRate(job: Job): number {
-  return Math.max(...job.requirements.map((r) => r.rate));
-}
-export function totalHeadcount(job: Job): number {
-  return job.requirements.reduce((n, r) => n + r.headcount, 0);
-}
 
 const reviewPool = [
   { author: "Suresh Menon", company: "Menon & Sons Builders", stars: 5, text: "Turned up on time every morning and the finish on the block work was excellent. Would hire again.", when: "Oct 2026" },
@@ -411,5 +392,3 @@ export const jobTimeline = [
   { title: "Completed", detail: "Due 28 Dec", state: "upcoming" as const },
 ];
 
-/** Typical rates shown as hints while posting a job. */
-export const typicalRate = (id: TradeSlug) => tradeById(id).typical;

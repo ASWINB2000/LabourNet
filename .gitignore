@@ -43,3 +43,10 @@ next-env.d.ts
 
 # maplibre worker copied by scripts/copy-maplibre-worker.mjs
 /public/vendor/
+
+# local database cluster, uploads, generated prisma client
+/.pgdata/
+/.uploads/
+/generated/
+/test-results/
+/playwright-report/
