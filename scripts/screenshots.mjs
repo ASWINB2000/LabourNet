@@ -1,6 +1,6 @@
 // Captures every screen at iPhone 15 (light + dark) and desktop 1440x900 (light).
 //
-//   npm run build   (needs the dev database: npm run db:dev)
+//   npm run build:shots   (fake face engine build in .next-shots; needs the dev database: npm run db:dev)
 //   node scripts/screenshots.mjs            # starts `next start` on :3100 if nothing is listening
 //   BASE_URL=http://localhost:3000 node scripts/screenshots.mjs
 //   ONLY=c-feed node scripts/screenshots.mjs   # substring filter on output names
@@ -82,6 +82,9 @@ const DB_URL = process.env.SCREENSHOT_DATABASE_URL ?? process.env.TEST_DATABASE_
 if (!/_test\b/.test(DB_URL)) throw new Error("Screenshots reset the database: use a *_test database");
 const pg = new (require("pg").Client)({ connectionString: DB_URL });
 
+// The shots run the fake face engine (camera-free). The key only protects demo embeddings in the test database.
+const FACE_KEY = Buffer.alloc(32, 7).toString("base64");
+
 const PHONE = {
   builder: "+919000000001", // Coastline Builders
   rafiq: "+919000000002", // Rafiq's Masonry Crew: invited to a rebook job
@@ -122,17 +125,18 @@ async function ensureServer() {
   server = spawn("npx", ["next", "start", "-p", PORT], {
     stdio: "ignore",
     detached: true,
-    env: { ...process.env, DATABASE_URL: DB_URL, AUTH_SECRET: "screenshots-secret" },
+    env: { ...process.env, DATABASE_URL: DB_URL, AUTH_SECRET: "screenshots-secret", NEXT_DIST_DIR: ".next-shots", FACE_ENCRYPTION_KEY: FACE_KEY, CRON_SECRET: "screenshots-cron" },
   });
   for (let i = 0; i < 80; i++) {
     if (await isUp()) return;
     await wait(500);
   }
-  throw new Error("server did not start (run `npm run build` first)");
+  throw new Error("server did not start (run `npm run build:shots` first)");
 }
 
 console.log("resetting", DB_URL.replace(/\/\/.*@/, "//"));
 execFileSync("npx", ["tsx", "tests/helpers/reset-db.ts"], { stdio: "inherit", env: { ...process.env, DATABASE_URL: DB_URL } });
+execFileSync("npx", ["tsx", "--conditions", "react-server", "tests/helpers/screenshot-demo.ts"], { stdio: "inherit", env: { ...process.env, DATABASE_URL: DB_URL, FACE_ENCRYPTION_KEY: FACE_KEY } });
 await pg.connect();
 // Two accounts with no onboarding yet, for the onboarding screens.
 for (const [phone, role] of [[PHONE.newBuilder, "BUILDER"], [PHONE.newContractor, "CONTRACTOR"]]) {
@@ -143,6 +147,7 @@ const jobId = async (title) => (await pg.query('SELECT id FROM "Job" WHERE title
 const J = {
   masonry: await jobId("Block masonry"),
   tiling: await jobId("Villa floor tiling"),
+  slab: await jobId("Bar bending"),
 };
 
 // A believable "site photo" for the check-in flow.
@@ -338,22 +343,84 @@ add("c-today-denied", "iphone", ["light"], async (page) => {
   await goto("/c/today", { maps: true })(page);
   await wait(500);
 }, { as: "karim", geo: "denied" });
-const checkIn = async (page, finish) => {
-  await goto("/c/today", { maps: true })(page);
-  await page.getByRole("button", { name: "Check in", exact: true }).click();
-  await wait(800);
-  await page.setInputFiles("input[type=file]", { name: "site.png", mimeType: "image/png", buffer: photo });
-  await wait(600);
-  if (finish) {
-    await page.getByRole("button", { name: /^Confirm check-in/ }).click();
-    await wait(1800);
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await wait(400);
-  }
+const scrollTo = (testid) => async (page) => {
+  await page.getByTestId(testid).scrollIntoViewIfNeeded().catch(() => {});
+  await page.evaluate((id) => { document.querySelector(`[data-testid="${id}"]`)?.scrollIntoView({ block: "start" }); window.scrollBy(0, -(window.innerWidth < 600 ? 150 : 0)); }, testid);
+  await wait(500);
 };
-add("c-today-select", "iphone", ["light", "dark"], (p) => checkIn(p, false), { as: "karim", geo: inside });
-add("c-today-done", "iphone", ["light"], (p) => checkIn(p, true), { as: "karim", geo: inside });
-// After the check-in above, the builder sees it.
+// Crew kiosk (fake face engine): the crew list, consent, scan, success, spot check, face lab.
+const crewReady = async (page) => {
+  await goto("/c/today", { maps: true })(page);
+  await page.getByTestId("scan-next").isEnabled().catch(() => {});
+  await page.waitForFunction(() => !document.querySelector("[data-testid=scan-next]")?.disabled, undefined, { timeout: 15000 }).catch(() => {});
+  await wait(500);
+};
+const crewScrolled = async (page) => {
+  await crewReady(page);
+  await scrollTo("scan-next")(page);
+};
+add("c-today-crew", "iphone", ["light", "dark"], crewScrolled, { as: "karim", geo: inside });
+add("c-today-crew", "desktop", ["light"], crewReady, { as: "karim", geo: inside });
+const openConsent = async (page) => {
+  await goto("/c/team")(page);
+  await page.locator("[data-testid^=face-setup-]").first().click();
+  await page.getByTestId("face-consent").waitFor();
+  await wait(900);
+};
+add("c-face-consent", "iphone", ["light", "dark"], openConsent, { as: "karim" });
+const openScan = async (page) => {
+  await openConsent(page);
+  await page.getByRole("button", { name: "I agree" }).click();
+  await page.getByRole("button", { name: "Simulate face" }).waitFor();
+  await wait(900);
+};
+add("c-face-scan", "iphone", ["light", "dark"], openScan, { as: "karim" });
+add("c-face-success", "iphone", ["light", "dark"], async (page) => {
+  await openScan(page);
+  await page.getByRole("button", { name: "Simulate face" }).click();
+  await page.getByTestId("face-success-tick").waitFor();
+  await wait(650);
+}, { as: "karim" });
+add("c-spot-check-banner", "iphone", ["light", "dark"], async (page) => {
+  const eng = (await pg.query('SELECT e.id FROM "Engagement" e JOIN "Job" j ON j.id = e."jobId" WHERE j.id = $1', [J.tiling])).rows[0].id;
+  const crew = (await pg.query('SELECT "workerId" FROM "PresenceCheck" WHERE "engagementId" = $1 AND kind = \'CHECK_IN\' AND method = \'face\' LIMIT 2', [eng])).rows.map((r) => r.workerId);
+  await pg.query('DELETE FROM "SpotCheck" WHERE "engagementId" = $1', [eng]);
+  await pg.query(
+    `INSERT INTO "SpotCheck" (id, "engagementId", date, slot, "opensAt", "closesAt", status, "workerIds", "createdAt") VALUES ($1,$2,(now() AT TIME ZONE 'Asia/Kolkata')::date,0,now() - interval '3 minutes',now() + interval '12 minutes','OPEN',$3,now())`,
+    [randomBytes(12).toString("hex"), eng, crew],
+  );
+  try {
+    await crewReady(page);
+    await wait(600);
+  } finally {
+    // The page has rendered by now; leave no open window behind for the shots that follow.
+    await pg.query('DELETE FROM "SpotCheck" WHERE "engagementId" = $1', [eng]);
+  }
+}, { as: "karim", geo: inside });
+add("c-face-lab", "iphone", ["light", "dark"], async (page) => {
+  await goto("/c/face-lab")(page);
+  await page.getByTestId("lab-enrol").click();
+  await page.getByRole("button", { name: "Simulate face" }).click();
+  await page.getByTestId("face-capture").waitFor({ state: "detached", timeout: 10000 });
+  for (let i = 0; i < 3; i++) {
+    await page.getByTestId("lab-match").click();
+    await page.getByRole("button", { name: "Simulate face" }).click();
+    await page.getByTestId("face-capture").waitFor({ state: "detached", timeout: 10000 });
+  }
+  await wait(600);
+}, { as: "karim" });
+// The builder's view of the same morning.
+add("b-job-today", "iphone", ["light", "dark"], async (p) => {
+  await goto(`/b/jobs/${J.tiling}`)(p);
+  await scrollTo("today-card")(p);
+}, { as: "builder" });
+add("b-job-today", "desktop", ["light"], (p) => goto(`/b/jobs/${J.tiling}`)(p), { as: "builder" });
+add("b-noshow-alert", "iphone", ["light", "dark"], async (p) => {
+  await goto(`/b/jobs/${J.slab}`)(p);
+  await scrollTo("no-show-alert")(p);
+}, { as: "builder" });
+add("b-noshow-alert", "desktop", ["light"], (p) => goto(`/b/jobs/${J.slab}`)(p), { as: "builder" });
+// Job detail with its attendance history.
 add("b-job-detail", "iphone", ["light", "dark"], (p) => goto(`/b/jobs/${J.tiling}`)(p), { as: "builder" });
 add("b-job-detail", "desktop", ["light"], (p) => goto(`/b/jobs/${J.tiling}`)(p), { as: "builder" });
 add("b-job-detail-bids", "iphone", ["light"], (p) => goto(`/b/jobs/${J.masonry}`)(p), { as: "builder" });

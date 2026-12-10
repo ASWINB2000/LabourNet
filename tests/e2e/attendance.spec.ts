@@ -54,11 +54,11 @@ test.describe("layered attendance", () => {
       await expect(c.page.getByTestId("face-capture")).toBeVisible();
 
       await c.page.getByLabel("Simulate which crew member").selectOption({ label: bName });
-      await c.page.getByRole("button", { name: "Simulate wrong person" }).click();
+      await c.page.getByRole("button", { name: "Wrong person" }).click();
       await expect(c.page.getByTestId("face-fail-message")).toBeVisible();
       await c.page.getByRole("button", { name: "Try again" }).click();
       await c.page.getByLabel("Simulate which crew member").selectOption({ label: bName });
-      await c.page.getByRole("button", { name: "Simulate wrong person" }).click();
+      await c.page.getByRole("button", { name: "Wrong person" }).click();
       await expect(c.page.getByTestId("face-fail-message")).toBeVisible();
       await c.page.getByRole("button", { name: /Send to supervisor for approval/ }).click();
       // The phone does not know who this is: pick the worker.

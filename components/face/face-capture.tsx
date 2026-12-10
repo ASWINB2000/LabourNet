@@ -297,9 +297,9 @@ function Sheet({ title, onScan, onSupervisor, onSuccessDone, onClose, triesLeft 
                 </select>
               </label>
             )}
-            <div className="flex gap-2">
+            <div className="grid grid-cols-2 gap-2">
               <Button fullWidth variant="filled" onClick={() => engineRef.current?.simulate?.(simulateAs)}>Simulate face</Button>
-              <Button fullWidth variant="gray" onClick={() => engineRef.current?.simulate?.(`stranger:${simulateAs}`)}>Simulate wrong person</Button>
+              <Button fullWidth variant="gray" onClick={() => engineRef.current?.simulate?.(`stranger:${simulateAs}`)}>Wrong person</Button>
             </div>
           </div>
         )}
