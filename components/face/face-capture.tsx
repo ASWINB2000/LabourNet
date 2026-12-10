@@ -151,11 +151,16 @@ function Sheet({ title, onScan, onSupervisor, onSuccessDone, onClose, triesLeft 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase === "scanning", round]);
 
+  // The parent re-renders every second (countdowns); keep the latest callback in a ref so the 1.5 s timer is not reset.
+  const doneRef = useRef(onSuccessDone);
+  useEffect(() => {
+    doneRef.current = onSuccessDone;
+  });
   useEffect(() => {
     if (phase !== "success") return;
-    const t = window.setTimeout(onSuccessDone, 1500);
+    const t = window.setTimeout(() => doneRef.current(), 1500);
     return () => window.clearTimeout(t);
-  }, [phase, onSuccessDone]);
+  }, [phase]);
 
   const again = useCallback(() => {
     setMessage(undefined);
@@ -218,7 +223,7 @@ function Sheet({ title, onScan, onSupervisor, onSuccessDone, onClose, triesLeft 
                 </motion.div>
               )}
               {phase === "success" && (
-                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="absolute inset-0 grid place-items-center bg-teal/90">
+                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="absolute inset-0 grid place-items-center bg-teal">
                   <motion.div initial={reduce ? false : { scale: 0.3, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", stiffness: 260, damping: 18 }} data-testid="face-success-tick">
                     <Check className="size-24 text-white" strokeWidth={3} aria-hidden />
                   </motion.div>
@@ -228,11 +233,8 @@ function Sheet({ title, onScan, onSupervisor, onSuccessDone, onClose, triesLeft 
           </div>
           <svg viewBox="0 0 300 400" className="pointer-events-none absolute inset-0 size-full" aria-hidden>
             <ellipse cx="150" cy="200" rx="146" ry="196" fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="5" />
-            <motion.ellipse
-              cx="150"
-              cy="200"
-              rx="146"
-              ry="196"
+            <motion.path
+              d="M150 4 A146 196 0 1 1 149.9 4"
               fill="none"
               strokeWidth="6"
               strokeLinecap="round"
@@ -243,7 +245,6 @@ function Sheet({ title, onScan, onSupervisor, onSuccessDone, onClose, triesLeft 
               initial={{ strokeDashoffset: 1 }}
               animate={{ strokeDashoffset: phase === "failed" ? 0 : 1 - ringProgress }}
               transition={reduce ? { duration: 0 } : { type: "spring", stiffness: 90, damping: 20 }}
-              transform="rotate(-90 150 200)"
             />
           </svg>
         </div>

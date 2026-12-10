@@ -31,14 +31,12 @@ interface Target {
 
 /** What one crew row shows for the current mode. */
 function rowStatus(c: TodayCrewMember, mode: "in" | "out"): { label: string; tone: Tone; icon?: "check" | "wait" } {
-  const s = mode === "in" ? c.inStatus : c.outStatus;
-  if (s === "verified") {
-    const how = mode === "in" ? c.inMethod : "face";
-    return { label: mode === "out" ? "Checked out" : how === "supervisor" ? "Approved by supervisor" : "Face verified", tone: "teal", icon: "check" };
-  }
+  if (mode === "out" && c.outStatus === "verified") return { label: "Checked out", tone: "teal", icon: "check" };
+  if (mode === "out" && c.outStatus === "pending") return { label: "Awaiting supervisor", tone: "warning", icon: "wait" };
+  const s = c.inStatus;
+  if (s === "verified") return { label: c.inMethod === "supervisor" ? "Approved by supervisor" : "Face verified", tone: "teal", icon: "check" };
   if (s === "pending") return { label: "Awaiting supervisor", tone: "warning", icon: "wait" };
   if (s === "rejected") return { label: "Not approved · try again", tone: "danger" };
-  if (mode === "out") return { label: c.onSite ? "On site" : "Not checked in", tone: "neutral" };
   return c.face === "opted_out" ? { label: "Opted out", tone: "neutral" } : { label: "Not checked in", tone: "neutral" };
 }
 
@@ -70,7 +68,7 @@ export function Kiosk({ data, fix, locationOk, locationHint }: { data: TodayEnga
   const now = useNow(1000);
 
   const needIn = crew.filter((c) => c.inStatus === "none" || c.inStatus === "rejected");
-  const needOut = crew.filter((c) => c.onSite);
+  const needOut = crew.filter((c) => c.onSite && c.inStatus === "verified");
   const [modeChoice, setModeChoice] = useState<"in" | "out" | null>(null);
   const mode: "in" | "out" = modeChoice ?? (needIn.length > 0 ? "in" : "out");
   const upcoming = data.state === "upcoming";
