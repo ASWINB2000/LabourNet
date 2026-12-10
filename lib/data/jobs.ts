@@ -9,6 +9,9 @@ import type { JobInput } from "@/lib/validation";
 import { jobInclude, toJob, fileUrl, type Client, type JobRow } from "./mappers";
 import { notify } from "./notifications";
 import { showUpRates } from "./showup";
+import { syncEngagement } from "./attendance";
+import { getDaySummary, listConfirmationHistory, type DaySummary, type HistoryDay } from "./confirmations";
+import { getNoShowState, type NoShowState } from "./replacement";
 
 async function companyIdFor(userId: string): Promise<string> {
   const c = await db.company.findFirst({ where: { ownerId: userId }, select: { id: true } });
@@ -30,7 +33,7 @@ export interface NewJobAttachment {
 }
 
 /** Creates an OPEN job for the builder's own site. Rates arrive as whole rupees and are stored as paise. */
-export async function createJob(userId: string, input: JobInput): Promise<{ jobId: string }> {
+export async function createJob(userId: string, input: JobInput, opts: { parentJobId?: string } = {}): Promise<{ jobId: string }> {
   const companyId = await companyIdFor(userId);
   const site = await db.site.findFirst({ where: { id: input.siteId, companyId } });
   if (!site) throw new ForbiddenError("That site is not one of yours.");
@@ -54,6 +57,9 @@ export async function createJob(userId: string, input: JobInput): Promise<{ jobI
         stayProvided: input.stay,
         toolsProvided: input.tools,
         invitedTeamId: input.invitedTeamId,
+        shiftStart: input.shiftStart ?? "08:00",
+        shiftEnd: input.shiftEnd ?? "17:00",
+        parentJobId: opts.parentJobId,
         requirements: {
           create: input.requirements.map((r) => ({ tradeId: r.tradeId, headcount: r.headcount, rate: rupeesToPaise(r.rate) })),
         },
@@ -131,8 +137,19 @@ export async function listBuilderJobs(userId: string, now = new Date()): Promise
   return decorate(rows, now);
 }
 
+export interface BuilderAttendance {
+  day: DaySummary;
+  history: HistoryDay[];
+  noShow: NoShowState | null;
+  shift: { start: string; end: string };
+}
+
 export interface BuilderJobDetail {
   job: Job;
+  attendance: BuilderAttendance | null;
+  /** The job this one replaces (no-show cover) and the replacement jobs posted from this one */
+  parentJob: { id: string; title: string } | null;
+  replacements: { id: string; title: string }[];
   engagement: JobEngagementView | null;
   events: { posted: string; confirmed: string | null; started: string | null; completed: string | null };
 }
@@ -144,6 +161,12 @@ export async function getBuilderJob(userId: string, jobId: string, now = new Dat
   const row = await db.job.findFirst({ where: { id: jobId, companyId: company.id }, include: jobInclude });
   if (!row) return null;
   const [job] = await decorate([row], now);
+  const links = await db.job.findUnique({
+    where: { id: jobId },
+    select: { shiftStart: true, shiftEnd: true, parentJob: { select: { id: true, title: true } }, replacements: { select: { id: true, title: true }, orderBy: { createdAt: "asc" } } },
+  });
+  const parentJob = links?.parentJob ?? null;
+  const replacements = links?.replacements ?? [];
 
   const eng = await db.engagement.findUnique({
     where: { jobId },
@@ -153,10 +176,13 @@ export async function getBuilderJob(userId: string, jobId: string, now = new Dat
     },
   });
   if (!eng || !eng.team) {
-    return { job, engagement: null, events: { posted: row.createdAt.toISOString(), confirmed: null, started: null, completed: null } };
+    return { job, attendance: null, parentJob, replacements, engagement: null, events: { posted: row.createdAt.toISOString(), confirmed: null, started: null, completed: null } };
   }
 
   const today = istDay(now);
+  // Lazy evaluation of the time-driven parts: spot checks, the no-show alert, 24 h auto-confirmation.
+  await syncEngagement(eng.id, now);
+  const [day, history, noShow] = await Promise.all([getDaySummary(eng.id, today), listConfirmationHistory(eng.id, now), getNoShowState(eng.id, now)]);
   const presence = await db.presenceCheck.findMany({
     where: { engagementId: eng.id, date: dayToDate(today) },
     orderBy: { at: "asc" },
@@ -166,7 +192,7 @@ export async function getBuilderJob(userId: string, jobId: string, now = new Dat
 
   const crew: AttendanceWorker[] = eng.crew.map(({ worker: w }) => {
     const mine = presence.filter((p) => p.workerId === w.id);
-    const inRow = mine.find((p) => p.kind === "CHECK_IN" || p.kind === "SPOT_CHECK");
+    const inRow = mine.find((p) => p.kind === "CHECK_IN" && p.approvalStatus !== "REJECTED");
     const outRow = mine.find((p) => p.kind === "CHECK_OUT");
     return {
       workerId: w.id,
@@ -184,6 +210,9 @@ export async function getBuilderJob(userId: string, jobId: string, now = new Dat
 
   return {
     job,
+    attendance: { day, history, noShow, shift: { start: links?.shiftStart ?? "08:00", end: links?.shiftEnd ?? "17:00" } },
+    parentJob,
+    replacements,
     engagement: {
       id: eng.id,
       team: {
@@ -197,7 +226,7 @@ export async function getBuilderJob(userId: string, jobId: string, now = new Dat
       rate: paiseToRupees(eng.agreedAmount),
       crewSize: eng.crewSize,
       crew,
-      today: { present: crew.filter((c) => c.checkedInAt).length, total: crew.length },
+      today: { present: day.present, total: crew.length },
       confirmedAt: eng.createdAt.toISOString(),
       completedAt: eng.completedAt?.toISOString() ?? null,
     },

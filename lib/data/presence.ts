@@ -6,6 +6,9 @@ import { formatDistance } from "@/lib/geo/distance";
 import { checkGeofence, MAX_ACCURACY_M } from "@/lib/geo/geofence";
 import type { PresenceInput } from "@/lib/validation";
 import { notify } from "./notifications";
+import { isOnSite, workerDay, type InStatus } from "@/lib/attendance/state";
+import { MAX_FACE_ATTEMPTS } from "@/lib/face/constants";
+import { syncEngagement, toRow } from "./attendance";
 
 export type PresenceKind = "CHECK_IN" | "CHECK_OUT";
 
@@ -103,12 +106,42 @@ export async function recordPresence(
   return { recorded: todo.length, skipped: workerIds.length - todo.length, distanceM: Math.round(geo.distanceM), insideGeofence: true, at: now.toISOString() };
 }
 
+export interface TodayCrewMember {
+  workerId: string;
+  name: string;
+  tradeId: string;
+  isLead: boolean;
+  /** Whether a face profile exists, the worker opted out, or nothing is set up yet */
+  face: "enrolled" | "opted_out" | "none";
+  inStatus: InStatus;
+  inMethod: "face" | "supervisor" | "gps" | null;
+  outStatus: InStatus;
+  onSite: boolean;
+  /** Back-compat for the summary lines: verified or pending, and out */
+  checkedIn: boolean;
+  checkedOut: boolean;
+  checkedInAt: string | null;
+  /** Face tries still available today for the next check-in / check-out */
+  triesLeftIn: number;
+  triesLeftOut: number;
+}
+
+export interface ActiveSpotCheck {
+  id: string;
+  opensAt: string;
+  closesAt: string;
+  /** The people the server picked; `done` once their scan is in (face or sent for approval) */
+  workers: { workerId: string; name: string; done: boolean; triesLeft: number }[];
+}
+
 export interface TodayEngagement {
   engagementId: string;
-  job: { id: string; title: string; startDate: string; endDate: string; status: string };
+  job: { id: string; title: string; startDate: string; endDate: string; status: string; shiftStart: string; shiftEnd: string };
   site: { id: string; name: string; area: string; address: string; lat: number; lng: number; radiusM: number };
   /** Today's state per assigned worker */
-  crew: { workerId: string; name: string; tradeId: string; isLead: boolean; checkedIn: boolean; checkedOut: boolean; checkedInAt: string | null }[];
+  crew: TodayCrewMember[];
+  /** Set only while a spot-check window is open */
+  spotCheck: ActiveSpotCheck | null;
   state: "ready" | "upcoming";
   confirmedAt: string;
   postedAt: string;
@@ -122,15 +155,23 @@ export async function getTodayEngagement(userId: string, now = new Date()): Prom
   const date = dayToDate(today);
   const engs = await db.engagement.findMany({
     where: { teamId: team.id, job: { status: { in: ["CONFIRMED", "IN_PROGRESS"] }, endDate: { gte: date } } },
-    include: {
-      job: { include: { site: true } },
-      crew: { include: { worker: true }, orderBy: { assignedAt: "asc" } },
-      presence: { where: { date } },
-    },
+    include: { job: { include: { site: true } }, crew: { include: { worker: { include: { faceProfile: { select: { id: true } } } } }, orderBy: { assignedAt: "asc" } } },
     orderBy: { job: { startDate: "asc" } },
   });
   const current = engs.find((e) => dateToDay(e.job.startDate) <= today) ?? engs[0];
   if (!current) return null;
+  const ready = dateToDay(current.job.startDate) <= today;
+  // Lazy evaluation: opens due spot-check windows, raises the no-show alert, auto-confirms old days.
+  if (ready) await syncEngagement(current.id, now);
+
+  const [presence, attempts, spot] = await Promise.all([
+    db.presenceCheck.findMany({ where: { engagementId: current.id, date }, select: { workerId: true, kind: true, method: true, at: true, faceScore: true, approvalStatus: true, spotCheckId: true } }),
+    db.faceAttempt.groupBy({ by: ["workerId", "kind", "spotCheckId"], where: { engagementId: current.id, date, ok: false }, _count: { _all: true } }),
+    db.spotCheck.findFirst({ where: { engagementId: current.id, date, status: "OPEN", closesAt: { gt: now } }, orderBy: { slot: "asc" } }),
+  ]);
+  const rows = presence.map(toRow);
+  const tries = (workerId: string, kind: "CHECK_IN" | "CHECK_OUT" | "SPOT_CHECK", spotCheckId: string | null) =>
+    Math.max(0, MAX_FACE_ATTEMPTS - (attempts.find((a) => a.workerId === workerId && a.kind === kind && a.spotCheckId === spotCheckId)?._count._all ?? 0));
   const s = current.job.site;
   return {
     engagementId: current.id,
@@ -140,21 +181,43 @@ export async function getTodayEngagement(userId: string, now = new Date()): Prom
       startDate: dateToDay(current.job.startDate),
       endDate: dateToDay(current.job.endDate),
       status: current.job.status,
+      shiftStart: current.job.shiftStart,
+      shiftEnd: current.job.shiftEnd,
     },
     site: { id: s.id, name: s.name, area: s.area ?? "", address: s.address, lat: s.lat, lng: s.lng, radiusM: s.radiusM },
     crew: current.crew.map(({ worker: w }) => {
-      const inRow = current.presence.find((p) => p.workerId === w.id && p.kind === "CHECK_IN");
+      const d = workerDay(w.id, rows);
       return {
         workerId: w.id,
         name: w.name,
         tradeId: w.tradeId,
         isLead: w.userId === userId,
-        checkedIn: !!inRow,
-        checkedOut: current.presence.some((p) => p.workerId === w.id && p.kind === "CHECK_OUT"),
-        checkedInAt: inRow?.at.toISOString() ?? null,
+        face: w.faceProfile ? "enrolled" : w.faceOptOut ? "opted_out" : "none",
+        inStatus: d.inStatus,
+        inMethod: d.inMethod,
+        outStatus: d.outStatus,
+        onSite: isOnSite(d),
+        checkedIn: d.inStatus === "verified" || d.inStatus === "pending",
+        checkedOut: d.outStatus === "verified" || d.outStatus === "pending",
+        checkedInAt: d.inAt?.toISOString() ?? null,
+        triesLeftIn: tries(w.id, "CHECK_IN", null),
+        triesLeftOut: tries(w.id, "CHECK_OUT", null),
       };
     }),
-    state: dateToDay(current.job.startDate) <= today ? "ready" : "upcoming",
+    spotCheck: spot
+      ? {
+          id: spot.id,
+          opensAt: spot.opensAt.toISOString(),
+          closesAt: spot.closesAt.toISOString(),
+          workers: spot.workerIds.map((id) => ({
+            workerId: id,
+            name: current.crew.find((c) => c.workerId === id)?.worker.name ?? "Worker",
+            done: presence.some((p) => p.spotCheckId === spot.id && p.workerId === id && p.approvalStatus !== "REJECTED"),
+            triesLeft: tries(id, "SPOT_CHECK", spot.id),
+          })),
+        }
+      : null,
+    state: ready ? "ready" : "upcoming",
     confirmedAt: current.createdAt.toISOString(),
     postedAt: current.job.createdAt.toISOString(),
   };

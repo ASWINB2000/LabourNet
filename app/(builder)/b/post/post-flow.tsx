@@ -81,6 +81,8 @@ export function PostJobFlow({ sites: savedSites, today }: { sites: Site[]; today
   const [start, setStart] = useState(addDays(today, 1));
   const [end, setEnd] = useState(addDays(today, 7));
   const [hours, setHours] = useState(8);
+  const [shiftStart, setShiftStart] = useState("08:00");
+  const [shiftEnd, setShiftEnd] = useState("17:00");
   const [payModel, setPayModel] = useState<PayModel>("PER_DAY");
   const [rates, setRates] = useState<Partial<Record<TradeSlug, string>>>(
     presetValid ? { [presetValid]: String(midRate(presetValid)) } : {},
@@ -160,7 +162,7 @@ export function PostJobFlow({ sites: savedSites, today }: { sites: Site[]; today
 
   const valid = [
     selected.length > 0,
-    !!site && !!start && !!end && end >= start,
+    !!site && !!start && !!end && end >= start && !!shiftStart && shiftEnd > shiftStart,
     selected.length > 0 && selected.every((t) => rateOf(t.id) > 0),
     true,
     true,
@@ -185,6 +187,8 @@ export function PostJobFlow({ sites: savedSites, today }: { sites: Site[]; today
         startDate: start,
         endDate: end,
         hoursPerDay: hours,
+        shiftStart,
+        shiftEnd,
         payModel,
         food,
         stay,
@@ -365,6 +369,16 @@ export function PostJobFlow({ sites: savedSites, today }: { sites: Site[]; today
                   </div>
                   <Stepper label="hours per day" value={hours} min={4} max={12} onChange={setHours} format={(v) => `${v}h`} />
                 </Card>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <TimeField label="Shift starts" value={shiftStart} onChange={setShiftStart} />
+                  <TimeField label="Shift ends" value={shiftEnd} onChange={setShiftEnd} />
+                </div>
+                {shiftEnd <= shiftStart ? (
+                  <p className="-mt-3 px-1 text-footnote text-danger-ink">Shift end must be after the start.</p>
+                ) : (
+                  <p className="-mt-3 px-1 text-footnote text-label-2">We alert you 30 minutes after the shift starts if workers have not checked in. Random spot checks run between the first and last hour.</p>
+                )}
               </section>
             )}
 
@@ -506,7 +520,7 @@ export function PostJobFlow({ sites: savedSites, today }: { sites: Site[]; today
                       {formatDay(start)} – {formatDay(end)} ({days} days)
                     </dd>
                     <dt className="text-label-2">Hours</dt>
-                    <dd className="text-right font-medium">{hours} hours/day</dd>
+                    <dd className="text-right font-medium">{hours} hours/day · {shiftStart}–{shiftEnd}</dd>
                   </dl>
                   <div className="flex flex-wrap gap-1.5">
                     {food && <Chip icon={Utensils}>Food</Chip>}
@@ -582,6 +596,20 @@ export function PostJobFlow({ sites: savedSites, today }: { sites: Site[]; today
         {siteError && <p role="alert" className="px-4 pb-3 text-footnote text-danger-ink">{siteError}</p>}
       </BottomSheet>
     </>
+  );
+}
+
+function TimeField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <label className="block">
+      <span className="mb-1.5 block px-1 text-footnote font-medium text-label-2">{label}</span>
+      <input
+        type="time"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="h-[52px] w-full min-w-0 rounded-[12px] bg-card px-3 text-[17px] text-label ring-1 ring-inset ring-separator outline-none focus:ring-2 focus:ring-primary"
+      />
+    </label>
   );
 }
 

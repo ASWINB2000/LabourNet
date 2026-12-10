@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CalendarDays, Camera, CheckCircle2, Clock, FileText, Gavel, ImageIcon, MapPin, Paperclip, RefreshCcw, Users, Utensils, BedDouble, Hammer } from "lucide-react";
+import { CalendarDays, CheckCircle2, Clock, FileText, Gavel, ImageIcon, MapPin, Paperclip, RefreshCcw, Users, Utensils, BedDouble, Hammer } from "lucide-react";
 import { completeJobAction, rebookTeamAction } from "@/app/actions/jobs";
 import type { BuilderJobDetail } from "@/lib/data/jobs";
 import { daysBetween, formatDay } from "@/lib/utils";
@@ -23,17 +23,16 @@ import { Timeline, type TimelineStep } from "@/components/domain/timeline";
 import { PriceText } from "@/components/domain/price-text";
 import { TradeIcon } from "@/components/domain/trade-icon";
 import { ShowUpBadge } from "@/components/domain/show-up-badge";
-import { WorkerBadges } from "@/components/domain/worker-badges";
+import { AttendanceSection } from "./attendance-section";
 import { jobStatusPill } from "@/components/domain/job-card";
 import { MapView } from "@/components/map/map-view";
 import { MapPin as SiteMapPin } from "@/components/map/map-pin";
 import { GeofenceCircle } from "@/components/map/geofence-circle";
 
-const time = new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 const dayTime = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 
 export function JobDetailView({ detail }: { detail: BuilderJobDetail }) {
-  const { job, engagement: eng, events } = detail;
+  const { job, engagement: eng, events, attendance, parentJob, replacements } = detail;
   const router = useRouter();
   const { toast } = useToast();
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -100,6 +99,19 @@ export function JobDetailView({ detail }: { detail: BuilderJobDetail }) {
               <MapPin className="size-4" aria-hidden /> {job.site.name}, {job.site.area}
             </p>
           </div>
+
+          {parentJob && (
+            <Link href={`/b/jobs/${parentJob.id}`} className="flex items-center justify-between gap-3 rounded-card bg-fill p-3.5 text-subhead outline-none active:opacity-80">
+              <span>Replacement for <span className="font-semibold">{parentJob.title}</span></span>
+              <span className="text-primary-ink">View</span>
+            </Link>
+          )}
+          {replacements.map((r) => (
+            <Link key={r.id} href={`/b/jobs/${r.id}/bids`} data-testid="replacement-link" className="flex items-center justify-between gap-3 rounded-card bg-primary-tint p-3.5 text-subhead text-primary-ink outline-none active:opacity-80">
+              <span>Replacement posted: <span className="font-semibold">{r.title}</span></span>
+              <span className="font-semibold">Bids</span>
+            </Link>
+          ))}
 
           {biddingOpen && (
             <Link
@@ -199,46 +211,7 @@ export function JobDetailView({ detail }: { detail: BuilderJobDetail }) {
                 <ShowUpBadge rate={eng.team.showUpRate} />
               </Card>
 
-              <section aria-label="Today's attendance">
-                <SectionHeader title="Today" />
-                <Card className="mb-3 flex items-center justify-between p-4">
-                  <div>
-                    <div className="text-title-2 tabular-nums" data-testid="attendance-count">
-                      {eng.today.present} of {eng.today.total}
-                    </div>
-                    <div className="text-footnote text-label-2">checked in today</div>
-                  </div>
-                  <div className="h-2 w-28 overflow-hidden rounded-full bg-fill-strong" aria-hidden>
-                    <div className="h-full rounded-full bg-teal" style={{ width: `${eng.today.total ? (eng.today.present / eng.today.total) * 100 : 0}%` }} />
-                  </div>
-                </Card>
-                <InsetGroupedList header={`Crew · ${eng.crew.length}`}>
-                  {eng.crew.map((w) => (
-                    <div key={w.workerId} className="relative flex min-h-[60px] items-center gap-3 py-2 pl-4 pr-4 after:absolute after:bottom-0 after:left-[64px] after:right-0 after:h-px after:bg-separator after:content-[''] last:after:hidden" data-testid="crew-row">
-                      <TradeIcon trade={w.tradeId} size="sm" />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-body">{w.name}</div>
-                        <WorkerBadges idVerified={w.idVerified} athidhiVerified={w.athidhiVerified} />
-                      </div>
-                      {w.checkedInAt ? (
-                        <div className="shrink-0 text-right">
-                          <StatusPill tone="teal" dot={false}>
-                            <CheckCircle2 className="size-3" aria-hidden /> {time.format(new Date(w.checkedInAt))}
-                          </StatusPill>
-                          {w.checkedOutAt && <div className="mt-0.5 text-caption text-label-2">out {time.format(new Date(w.checkedOutAt))}</div>}
-                        </div>
-                      ) : (
-                        <StatusPill tone="neutral" dot={false}>Not yet</StatusPill>
-                      )}
-                      {w.photoUrl && (
-                        <a href={w.photoUrl} target="_blank" rel="noopener noreferrer" aria-label={`Check-in photo of ${w.name}`} className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-fill text-label-2">
-                          <Camera className="size-4" aria-hidden />
-                        </a>
-                      )}
-                    </div>
-                  ))}
-                </InsetGroupedList>
-              </section>
+              {attendance && (job.status === "CONFIRMED" || job.status === "IN_PROGRESS" || job.status === "COMPLETED") && <AttendanceSection jobId={job.id} attendance={attendance} teamName={eng.team.name} />}
             </>
           )}
 
