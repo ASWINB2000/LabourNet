@@ -130,6 +130,9 @@ Builder posts job ──► Matching (filters + ops nudge) ──► Contractors
 ```
 
 ### 3.4 Suggested tech stack (small team, fast iteration)
+
+> **Superseded:** the MVP is now a single responsive PWA. See [MVP_PLAN.md](MVP_PLAN.md) for the current stack, screens and sprint plan.
+
 | Layer | Choice | Reason |
 |---|---|---|
 | Backend | **Node.js (NestJS) or Python (Django)**, a single well-structured codebase | Pick what your team knows; skip microservices |
