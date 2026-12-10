@@ -15,7 +15,9 @@ import { useToast } from "@/components/ui/toast";
 import { BidCard } from "@/components/domain/bid-card";
 import { TeamProfile } from "@/components/domain/team-profile";
 import { PriceText } from "@/components/domain/price-text";
-import { StaticMap } from "@/components/domain/static-map";
+import { MapView } from "@/components/map/map-view";
+import { MapPin } from "@/components/map/map-pin";
+import { PulseRing } from "@/components/map/pulse-ring";
 import { jobStatusPill } from "@/components/domain/job-card";
 
 type Sort = "match" | "price" | "rating" | "distance";
@@ -86,15 +88,20 @@ export function BidsView({ jobId }: { jobId: string }) {
         {/* Job summary */}
         <Card className="mb-5 overflow-hidden p-0">
           <div className="grid lg:grid-cols-[1.1fr_1fr]">
-            <StaticMap
+            <MapView
+              interactive={false}
+              center={job.site}
+              zoom={15}
               className="h-40 lg:h-full lg:min-h-[180px]"
-              pins={[{ id: job.site.id, x: 58, y: 56, label: job.site.area, pulse: true }]}
+              label={`Map of ${job.site.name}`}
             >
+              <PulseRing lat={job.site.lat} lng={job.site.lng} size={84} />
+              <MapPin lat={job.site.lat} lng={job.site.lng} label={job.site.area} />
               <span className="glass absolute left-3 top-3 z-20 inline-flex items-center gap-2 rounded-full py-1.5 pl-2.5 pr-3 text-footnote font-semibold text-label shadow-card ring-1 ring-separator">
                 <Radio className="size-4 text-primary-ink" aria-hidden />
                 Notifying teams nearby…
               </span>
-            </StaticMap>
+            </MapView>
             <div className="space-y-3 p-4">
               <div className="flex items-center gap-2">
                 {jobStatusPill(job.status)}

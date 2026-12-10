@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
-import { BedDouble, Check, Hammer, MapPin, Utensils } from "lucide-react";
+import { BedDouble, Check, Hammer, Plus, Utensils } from "lucide-react";
 import { sites, trades, typicalRate } from "@/lib/mock";
 import type { PayModel, TradeSlug } from "@/lib/types";
 import { cn, daysBetween, formatDay, formatIndian, formatINR } from "@/lib/utils";
@@ -18,7 +18,11 @@ import { Chip } from "@/components/ui/chip";
 import { Card } from "@/components/ui/card";
 import { TradeGrid } from "@/components/domain/trade-tile";
 import { TradeIcon } from "@/components/domain/trade-icon";
-import { StaticMap } from "@/components/domain/static-map";
+import { BottomSheet } from "@/components/ui/bottom-sheet";
+import { MapView } from "@/components/map/map-view";
+import { MapPin as SiteMapPin } from "@/components/map/map-pin";
+import { SitePicker, type SitePickerResult } from "@/components/map/site-picker";
+import type { Site } from "@/lib/types";
 import { PriceText } from "@/components/domain/price-text";
 
 const STEPS = ["Trades", "Site and dates", "Pay", "Extras", "Review"] as const;
@@ -55,7 +59,9 @@ export function PostJobFlow() {
   const [heads, setHeads] = useState<Partial<Record<TradeSlug, number>>>(
     presetValid ? { [presetValid]: 4 } : {},
   );
+  const [customSites, setCustomSites] = useState<Site[]>([]);
   const [siteId, setSiteId] = useState(sites[0].id);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [start, setStart] = useState("2026-12-14");
   const [end, setEnd] = useState("2026-12-28");
   const [hours, setHours] = useState(8);
@@ -74,7 +80,24 @@ export function PostJobFlow() {
   );
   const headcount = selected.reduce((n, t) => n + (heads[t.id] ?? 0), 0);
   const days = daysBetween(start, end);
-  const site = sites.find((s) => s.id === siteId) ?? sites[0];
+  const allSites = useMemo(() => [...customSites, ...sites], [customSites]);
+  const site = allSites.find((s) => s.id === siteId) ?? sites[0];
+
+  const addSite = (r: SitePickerResult) => {
+    const [name, area] = r.address.split(", ");
+    const created: Site = {
+      id: `custom-${customSites.length + 1}`,
+      name: name || "New site",
+      area: area || name || "Kochi",
+      address: r.address,
+      lat: r.lat,
+      lng: r.lng,
+      radiusM: r.radiusM,
+    };
+    setCustomSites((c) => [created, ...c]);
+    setSiteId(created.id);
+    setPickerOpen(false);
+  };
 
   const rateOf = (slug: TradeSlug) => Number(rates[slug] ?? 0) || 0;
   const estimate = selected.reduce((sum, t) => {
@@ -218,32 +241,37 @@ export function PostJobFlow() {
                   <h1 className="text-title-1">Where and when?</h1>
                   <p className="mt-1 text-callout text-label-2">Choose the site and your working dates.</p>
                 </div>
-                <div className="overflow-hidden rounded-card shadow-card">
-                  <StaticMap
-                    className="h-52"
-                    pins={sites.map((s) => ({
-                      id: s.id,
-                      x: s.map.x,
-                      y: s.map.y + 22,
-                      label: s.area,
-                      selected: s.id === siteId,
-                    }))}
-                    onPinClick={setSiteId}
-                  />
-                </div>
-                <div role="radiogroup" aria-label="Site">
-                  <InsetGroupedList>
-                    {sites.map((s) => {
-                      const on = s.id === siteId;
-                      return (
+                <div role="radiogroup" aria-label="Site" className="grid gap-3 sm:grid-cols-2">
+                  {allSites.map((s) => {
+                    const on = s.id === siteId;
+                    return (
+                      <div
+                        key={s.id}
+                        className={cn(
+                          "relative overflow-hidden rounded-card bg-card shadow-card ring-2 transition-shadow",
+                          on ? "ring-primary" : "ring-transparent",
+                        )}
+                      >
+                        <MapView
+                          interactive={false}
+                          center={s}
+                          zoom={15}
+                          className="h-[104px]"
+                          label={`Map of ${s.name}`}
+                        >
+                          <SiteMapPin lat={s.lat} lng={s.lng} size="sm" />
+                        </MapView>
                         <button
-                          key={s.id}
                           type="button"
                           role="radio"
                           aria-checked={on}
                           onClick={() => setSiteId(s.id)}
-                          className="relative flex min-h-[64px] w-full items-center gap-3 py-2 pl-4 pr-4 text-left outline-none after:absolute after:bottom-0 after:left-4 after:right-0 after:h-px after:bg-separator after:content-[''] last:after:hidden active:bg-fill"
+                          className="flex min-h-[64px] w-full cursor-pointer items-center gap-3 px-4 py-3 text-left outline-none active:bg-fill"
                         >
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-body font-semibold">{s.name}</span>
+                            <span className="block truncate text-footnote text-label-2">{s.address}</span>
+                          </span>
                           <span
                             className={cn(
                               "grid size-[22px] shrink-0 place-items-center rounded-full border-2",
@@ -252,15 +280,21 @@ export function PostJobFlow() {
                           >
                             {on && <Check className="size-3.5" strokeWidth={3.5} aria-hidden />}
                           </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-body font-medium">{s.name}</span>
-                            <span className="block truncate text-footnote text-label-2">{s.address}</span>
-                          </span>
-                          <MapPin className="size-5 shrink-0 text-label-3" aria-hidden />
                         </button>
-                      );
-                    })}
-                  </InsetGroupedList>
+                      </div>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setPickerOpen(true)}
+                    className="flex min-h-[88px] cursor-pointer flex-col items-center justify-center gap-1.5 rounded-card border-2 border-dashed border-separator bg-fill/50 px-4 py-5 text-primary-ink outline-none active:bg-fill sm:min-h-full"
+                  >
+                    <span className="grid size-10 place-items-center rounded-full bg-primary-tint">
+                      <Plus className="size-5" strokeWidth={2.5} aria-hidden />
+                    </span>
+                    <span className="text-subhead font-semibold">Add new site</span>
+                    <span className="text-footnote text-label-2">Search an address or drop a pin</span>
+                  </button>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
@@ -414,6 +448,18 @@ export function PostJobFlow() {
           )}
         </div>
       </div>
+
+      <BottomSheet
+        open={pickerOpen}
+        onOpenChange={setPickerOpen}
+        title="Add new site"
+        snaps={["full"]}
+        defaultSnap="full"
+        desktop="modal"
+        className="overflow-hidden"
+      >
+        {pickerOpen && <SitePicker initial={{ lat: site.lat, lng: site.lng }} initialRadiusM={200} onConfirm={addSite} />}
+      </BottomSheet>
     </>
   );
 }

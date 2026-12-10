@@ -1,9 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
+import type { Map as MapLibreMap } from "maplibre-gl";
 import { ArrowLeft, Bell, List, Map as MapIcon, Navigation, Wallet } from "lucide-react";
 import type { Job } from "@/lib/types";
-import { feedJobs, headlineRate, totalHeadcount, trades } from "@/lib/mock";
+import { contractorLocation, feedJobs, headlineRate, totalHeadcount, trades } from "@/lib/mock";
+import { useIsDesktop } from "@/lib/hooks";
 import { cn, formatINR } from "@/lib/utils";
 import { LargeTitleNav } from "@/components/ui/large-title-nav";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -13,7 +15,12 @@ import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useToast } from "@/components/ui/toast";
 import { JobCard } from "@/components/domain/job-card";
-import { StaticMap } from "@/components/domain/static-map";
+import { MapView } from "@/components/map/map-view";
+import { MapFit } from "@/components/map/map-fit";
+import { MapControls } from "@/components/map/map-controls";
+import { PriceMarker } from "@/components/map/price-marker";
+import { UserLocationDot } from "@/components/map/user-location-dot";
+import { moveCamera } from "@/components/map/map-motion";
 import { BidForm, JobDetail, JobDetailFooter } from "@/components/domain/job-detail";
 import { Search } from "lucide-react";
 
@@ -25,6 +32,11 @@ export default function ContractorFeed() {
   const [tradeSel, setTradeSel] = useState<string[]>([]);
   const [near, setNear] = useState(false);
   const [highPay, setHighPay] = useState(false);
+
+  const desktop = useIsDesktop();
+  const mapRef = useRef<MapLibreMap | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [hoverId, setHoverId] = useState<string | null>(null);
 
   const [job, setJob] = useState<Job | null>(null);
   const [open, setOpen] = useState(false);
@@ -52,6 +64,51 @@ export default function ContractorFeed() {
     setRate(headlineRate(j));
     setCrew(Math.min(totalHeadcount(j), 10));
     setOpen(true);
+  };
+
+  const activeId = selectedId && jobs.some((j) => j.id === selectedId) ? selectedId : null;
+
+  /** Select a job from the map or the list: highlight its marker, pan to it, show its sheet. */
+  const selectJob = (j: Job) => {
+    setSelectedId(j.id);
+    const map = mapRef.current;
+    if (map) {
+      const h = window.innerHeight;
+      // Keep the marker in the part of the map the sheet leaves free.
+      const offset: [number, number] = desktop ? [-14, 0] : [0, Math.round(h * 0.27 - h / 2)];
+      moveCamera(map, { center: [j.site.lng, j.site.lat], offset, duration: 650 });
+    }
+    openJob(j);
+  };
+
+  const fitPoints = useMemo(
+    () => [contractorLocation, ...jobs.map((j) => ({ lat: j.site.lat, lng: j.site.lng }))],
+    [jobs],
+  );
+  const fitPadding = useMemo(
+    () =>
+      desktop
+        ? { top: 160, bottom: 64, left: 460, right: 110 }
+        : { top: 176, bottom: 260, left: 56, right: 104 },
+    [desktop],
+  );
+  const recenter = useCallback(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const lngs = fitPoints.map((p) => p.lng);
+    const lats = fitPoints.map((p) => p.lat);
+    const cam = map.cameraForBounds(
+      [
+        [Math.min(...lngs), Math.min(...lats)],
+        [Math.max(...lngs), Math.max(...lats)],
+      ],
+      { padding: fitPadding, maxZoom: 14 },
+    );
+    if (cam) moveCamera(map, { center: cam.center, zoom: cam.zoom, fly: true, duration: 900 });
+  }, [fitPoints, fitPadding]);
+  const locateMe = () => {
+    const map = mapRef.current;
+    if (map) moveCamera(map, { center: [contractorLocation.lng, contractorLocation.lat], zoom: 14.5, fly: true, duration: 900 });
   };
 
   const chips = (
@@ -136,21 +193,39 @@ export default function ContractorFeed() {
       ) : (
         <>
           <div className="fixed inset-0 z-0 lg:left-[var(--sidebar-w)]">
-            <StaticMap
-              className="size-full"
-              labels
-              pins={jobs.map((j) => ({
-                id: j.id,
-                x: j.site.map.x,
-                y: j.site.map.y * 0.8 + 6,
-                label: formatINR(headlineRate(j)),
-                selected: open && job?.id === j.id,
-              }))}
-              onPinClick={(id) => {
-                const j = jobs.find((x) => x.id === id);
-                if (j) openJob(j);
+            <MapView
+              className="size-full [--attr-b:calc(206px+env(safe-area-inset-bottom))] lg:[--attr-b:0px]"
+              center={contractorLocation}
+              zoom={11.5}
+              label="Map of jobs near you"
+              onReady={(m) => {
+                mapRef.current = m;
               }}
-            />
+            >
+              <MapFit points={fitPoints} padding={fitPadding} maxZoom={14} />
+              <UserLocationDot
+                lat={contractorLocation.lat}
+                lng={contractorLocation.lng}
+                accuracyM={contractorLocation.accuracyM}
+              />
+              {jobs.map((j) => (
+                <PriceMarker
+                  key={j.id}
+                  lat={j.site.lat}
+                  lng={j.site.lng}
+                  label={formatINR(headlineRate(j))}
+                  ariaLabel={`${j.title}, ${formatINR(headlineRate(j))} per day`}
+                  selected={activeId === j.id}
+                  highlighted={hoverId === j.id}
+                  onSelect={() => selectJob(j)}
+                />
+              ))}
+              <MapControls
+                onRecenter={recenter}
+                onLocate={locateMe}
+                className="top-[calc(max(12px,env(safe-area-inset-top))+116px)] lg:top-[136px]"
+              />
+            </MapView>
           </div>
           <div className="pointer-events-none fixed inset-x-0 top-0 z-20 pt-safe lg:left-auto lg:right-4 lg:w-[380px] lg:pt-4">
             <div className="pointer-events-auto gutter space-y-2 pt-2 lg:px-0">
@@ -172,7 +247,14 @@ export default function ContractorFeed() {
               {jobs.length === 0
                 ? empty
                 : jobs.map((j) => (
-                    <JobCard key={j.id} job={j} variant="feed" onClick={() => openJob(j)} />
+                    <div key={j.id} onMouseEnter={() => setHoverId(j.id)} onMouseLeave={() => setHoverId(null)}>
+                      <JobCard
+                        job={j}
+                        variant="feed"
+                        onClick={() => selectJob(j)}
+                        className={cn(activeId === j.id && "ring-2 ring-primary")}
+                      />
+                    </div>
                   ))}
             </div>
           </BottomSheet>
@@ -185,7 +267,7 @@ export default function ContractorFeed() {
           onOpenChange={setOpen}
           title={mode === "offer" ? "Make an offer" : job.title}
           snaps={["half", "full"]}
-          defaultSnap="full"
+          defaultSnap={view === "map" ? "half" : "full"}
           desktop="side"
           footer={
             mode === "detail" ? (

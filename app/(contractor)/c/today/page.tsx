@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Map as MapLibreMap } from "maplibre-gl";
 import { AnimatePresence, motion } from "motion/react";
-import { Camera, Check, ExternalLink, MapPin, MapPinOff, RefreshCw, ShieldCheck } from "lucide-react";
+import { Camera, Check, ExternalLink, Loader2, MapPin as MapPinGlyph, MapPinOff, RefreshCw, ShieldCheck, SignalLow } from "lucide-react";
 import { jobTimeline, sites, todayCrew } from "@/lib/mock";
 import { cn } from "@/lib/utils";
 import { LargeTitleNav } from "@/components/ui/large-title-nav";
@@ -13,14 +14,25 @@ import { Avatar } from "@/components/ui/avatar";
 import { Switch } from "@/components/ui/switch";
 import { SectionHeader } from "@/components/ui/section-header";
 import { CheckInButton } from "@/components/domain/check-in-button";
-import { StaticMap } from "@/components/domain/static-map";
+import { MapView } from "@/components/map/map-view";
+import { MapPin } from "@/components/map/map-pin";
+import { MapFit } from "@/components/map/map-fit";
+import { MapControls } from "@/components/map/map-controls";
+import { GeofenceCircle } from "@/components/map/geofence-circle";
+import { UserLocationDot } from "@/components/map/user-location-dot";
+import { moveCamera } from "@/components/map/map-motion";
+import { circleExtent } from "@/lib/geo/circle";
+import { formatDistance, haversineM, offsetM } from "@/lib/geo/distance";
+import { useGeolocation, type GeoFix } from "@/lib/geo/use-geolocation";
 import { Timeline, type TimelineStep } from "@/components/domain/timeline";
 
 type Stage = "idle" | "locating" | "photo" | "done";
 
 export default function TodayPage() {
   const site = sites[0];
-  const [outside, setOutside] = useState(false);
+  const [simOutside, setSimOutside] = useState(false);
+  const geo = useGeolocation(true);
+  const mapRef = useRef<MapLibreMap | null>(null);
   const [stage, setStage] = useState<Stage>("idle");
   const [photo, setPhoto] = useState<string | null>(null);
   const [present, setPresent] = useState<Record<string, boolean>>(
@@ -37,10 +49,44 @@ export default function TodayPage() {
     };
   }, [photo]);
 
+  // The dev toggle overrides the real position with a point 1.2 km south-west of the site.
+  const pos: GeoFix | null = useMemo(
+    () => (simOutside ? { ...offsetM(site, -850, -850), accuracyM: 12 } : geo.fix),
+    [simOutside, geo.fix, site],
+  );
+  const distanceM = pos ? haversineM(pos, site) : null;
+  const inside = distanceM !== null && distanceM <= site.radiusM;
+  const weak = !!pos && !simOutside && pos.accuracyM > 100;
+  const blocked = !simOutside && (geo.status === "denied" || geo.status === "unavailable");
+  const locating = !pos && !blocked;
+
+  const fitPoints = useMemo(
+    () => [...circleExtent(site, site.radiusM), ...(pos && !inside ? [pos] : [])],
+    [site, pos, inside],
+  );
+  const refit = useCallback(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const lngs = fitPoints.map((p) => p.lng);
+    const lats = fitPoints.map((p) => p.lat);
+    const cam = map.cameraForBounds(
+      [
+        [Math.min(...lngs), Math.min(...lats)],
+        [Math.max(...lngs), Math.max(...lats)],
+      ],
+      { padding: 36, maxZoom: 17 },
+    );
+    if (cam) moveCamera(map, { center: cam.center, zoom: cam.zoom, fly: true, duration: 800 });
+  }, [fitPoints]);
+  const showMe = () => {
+    const map = mapRef.current;
+    if (map && pos) moveCamera(map, { center: [pos.lng, pos.lat], zoom: 17, fly: true, duration: 800 });
+  };
+
   const presentCount = Object.values(present).filter(Boolean).length;
 
   const press = () => {
-    if (outside || stage !== "idle") return;
+    if (!inside || stage !== "idle") return;
     setStage("locating");
     // Must run inside the user gesture so mobile browsers open the camera.
     inputRef.current?.click();
@@ -65,7 +111,7 @@ export default function TodayPage() {
     return s;
   });
 
-  const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(site.name + ", " + site.address)}`;
+  const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${site.lat},${site.lng}`;
 
   return (
     <>
@@ -84,10 +130,22 @@ export default function TodayPage() {
         <div className="space-y-5">
           {/* Site card */}
           <Card className="overflow-hidden p-0">
-            <StaticMap
-              className="h-36"
-              pins={[{ id: "site", x: 60, y: 62, label: "Your site" }]}
-            />
+            <MapView
+              className="h-56"
+              center={site}
+              zoom={16}
+              cooperativeGestures
+              label={`Map of ${site.name} with its check-in area`}
+              onReady={(m) => {
+                mapRef.current = m;
+              }}
+            >
+              <MapFit points={fitPoints} padding={{ top: 72, bottom: 40, left: 36, right: 36 }} maxZoom={17} />
+              <GeofenceCircle lat={site.lat} lng={site.lng} radiusM={site.radiusM} inside={inside} />
+              <MapPin lat={site.lat} lng={site.lng} label="Your site" />
+              {pos && <UserLocationDot lat={pos.lat} lng={pos.lng} accuracyM={pos.accuracyM} />}
+              <MapControls onRecenter={refit} onLocate={pos ? showMe : undefined} />
+            </MapView>
             <div className="space-y-3 p-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -104,19 +162,49 @@ export default function TodayPage() {
                   <ExternalLink className="size-4" aria-hidden />
                 </a>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {outside ? (
-                  <StatusPill tone="warning">
-                    <MapPinOff className="size-3.5" aria-hidden />
-                    You&apos;re 1.2 km from the site
-                  </StatusPill>
-                ) : (
-                  <StatusPill tone="teal">
-                    <MapPin className="size-3.5" aria-hidden />
-                    You&apos;re at the site · 38 m away
-                  </StatusPill>
-                )}
-              </div>
+              {blocked ? (
+                <div className="rounded-card bg-warning/10 p-3.5 ring-1 ring-warning/30" role="alert">
+                  <div className="flex items-start gap-3">
+                    <MapPinOff className="mt-0.5 size-5 shrink-0 text-warning-ink" aria-hidden />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-subhead font-semibold">Location is turned off</p>
+                      <p className="mt-0.5 text-footnote text-label-2">
+                        {geo.status === "unavailable"
+                          ? "This device cannot share its location, so we cannot confirm you are at the site."
+                          : "We need your location once to confirm you are at the site. Allow location for LabourNet in your browser or phone settings, then try again."}
+                      </p>
+                      <Button variant="tinted" size="sm" className="mt-2.5" onClick={geo.retry}>
+                        <RefreshCw className="size-4" aria-hidden /> Try again
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2" aria-live="polite">
+                  {locating ? (
+                    <StatusPill tone="neutral" dot={false}>
+                      <Loader2 className="ln-spin size-3.5" aria-hidden />
+                      Finding your location…
+                    </StatusPill>
+                  ) : inside ? (
+                    <StatusPill tone="teal">
+                      <MapPinGlyph className="size-3.5" aria-hidden />
+                      You&apos;re at the site · {formatDistance(distanceM ?? 0)} away
+                    </StatusPill>
+                  ) : (
+                    <StatusPill tone="warning">
+                      <MapPinOff className="size-3.5" aria-hidden />
+                      You&apos;re {formatDistance(distanceM ?? 0)} from the site
+                    </StatusPill>
+                  )}
+                  {weak && (
+                    <StatusPill tone="warning" dot={false}>
+                      <SignalLow className="size-3.5" aria-hidden />
+                      Weak GPS signal — move to open sky
+                    </StatusPill>
+                  )}
+                </div>
+              )}
             </div>
           </Card>
 
@@ -133,15 +221,19 @@ export default function TodayPage() {
                 >
                   <CheckInButton
                     state={stage === "locating" ? "locating" : "idle"}
-                    disabled={outside}
+                    disabled={!inside}
                     label="Check in"
                     onPress={press}
                   />
                   <h2 className="mt-5 text-title-3">Check in at {site.area}</h2>
                   <p className="mt-1 max-w-xs text-subhead text-label-2">
-                    {outside
-                      ? "Check-in unlocks when you are within 200 m of the site."
-                      : "Tap to take a group photo. We check your location once, never in the background."}
+                    {inside
+                      ? "Tap to take a group photo. We check your location once, never in the background."
+                      : blocked
+                        ? "Turn on location to check in."
+                        : locating
+                          ? "Waiting for your location…"
+                          : `Check-in unlocks when you are within ${site.radiusM} m of the site.`}
                   </p>
                 </motion.div>
               )}
@@ -275,9 +367,9 @@ export default function TodayPage() {
           <div className="flex items-center gap-3 rounded-card border border-dashed border-separator px-4 py-1.5">
             <div className="min-w-0 flex-1">
               <div className="text-subhead font-medium">Simulate being outside the site</div>
-              <div className="text-footnote text-label-2">Dev only · tests the geofence lock</div>
+              <div className="text-footnote text-label-2">Dev only · overrides your GPS position</div>
             </div>
-            <Switch label="Simulate outside the site" checked={outside} onCheckedChange={setOutside} disabled={stage !== "idle"} />
+            <Switch label="Simulate outside the site" checked={simOutside} onCheckedChange={setSimOutside} disabled={stage !== "idle"} />
           </div>
         </div>
 

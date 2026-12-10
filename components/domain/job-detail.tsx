@@ -14,7 +14,9 @@ import { Stepper } from "@/components/ui/stepper";
 import { TextField } from "@/components/ui/text-field";
 import { VerifiedBadge } from "@/components/ui/status-pill";
 import { PriceText } from "./price-text";
-import { StaticMap } from "./static-map";
+import { MapView } from "@/components/map/map-view";
+import { MapPin as SiteMapPin } from "@/components/map/map-pin";
+import { PulseRing } from "@/components/map/pulse-ring";
 import { TradeIcon } from "./trade-icon";
 
 export const PLATFORM_FEE = 0.05;
@@ -34,11 +36,10 @@ export function JobDetail({ job }: { job: Job }) {
       </div>
 
       <div className="overflow-hidden rounded-card ring-1 ring-separator">
-        <StaticMap
-          className="h-36"
-          labels={false}
-          pins={[{ id: job.id, x: 50, y: 72, label: job.site.area, pulse: true }]}
-        />
+        <MapView interactive={false} center={job.site} zoom={15} className="h-36" label={`Map of ${job.site.name}`}>
+          <PulseRing lat={job.site.lat} lng={job.site.lng} size={60} />
+          <SiteMapPin lat={job.site.lat} lng={job.site.lng} label={job.site.area} />
+        </MapView>
       </div>
 
       <div className="grid grid-cols-3 gap-2">
