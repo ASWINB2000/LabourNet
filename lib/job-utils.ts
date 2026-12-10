@@ -25,3 +25,17 @@ export function timeAgo(from: Date, now: Date = new Date()): string {
   if (d === 1) return "Yesterday";
   return `${d} days ago`;
 }
+
+export type JobSegment = "active" | "upcoming" | "completed";
+
+/** Jobs tab grouping: finished work, confirmed work that has not started, and everything else. */
+export function segmentOf(job: Pick<Job, "status" | "startDate">, today: string): JobSegment {
+  if (job.status === "COMPLETED" || job.status === "CANCELLED") return "completed";
+  if (job.status === "CONFIRMED" && job.startDate > today) return "upcoming";
+  return "active";
+}
+
+/** Where a builder lands when opening a job: bids while it is still being staffed, the detail page after. */
+export function builderJobHref(job: Pick<Job, "id" | "status">): string {
+  return job.status === "OPEN" || job.status === "BIDDING" ? `/b/jobs/${job.id}/bids` : `/b/jobs/${job.id}`;
+}

@@ -12,7 +12,7 @@
     "postinstall": "prisma generate",
     "typecheck": "tsc --noEmit",
     "db:dev": "bash scripts/dev-db.sh",
-    "db:migrate": "prisma migrate dev",
+    "db:migrate": "prisma migrate dev && prisma generate",
     "db:deploy": "prisma migrate deploy",
     "db:seed": "prisma db seed",
     "db:reset": "prisma migrate reset --force",

@@ -139,3 +139,104 @@ export interface Bid {
   crew: CrewMember[];
   reviews: Review[];
 }
+
+// ---- Views used by the converted screens (database-backed) ----
+
+export interface TeamSummary {
+  id: string;
+  name: string;
+  lead: string;
+  rating: number;
+  ratingCount: number;
+  jobsDone: number;
+  yearsExp: number;
+  baseArea: string;
+  baseLat: number;
+  baseLng: number;
+  crewSize: number;
+  languages: string[];
+  verified: boolean;
+  showUpRate: number | null;
+  trades: TradeSlug[];
+}
+
+export interface RosterMember {
+  id: string;
+  name: string;
+  phone: string;
+  tradeId: TradeSlug;
+  yearsExp: number | null;
+  available: boolean;
+  idVerified: boolean;
+  athidhiVerified: boolean;
+  isLead: boolean;
+}
+
+export interface AttendanceWorker {
+  workerId: string;
+  name: string;
+  tradeId: TradeSlug;
+  checkedInAt: string | null;
+  checkedOutAt: string | null;
+  insideGeofence: boolean | null;
+  accuracyM: number | null;
+  photoUrl: string | null;
+  idVerified: boolean;
+  athidhiVerified: boolean;
+}
+
+export interface JobEngagementView {
+  id: string;
+  team: { id: string; name: string; lead: string; rating: number; jobsDone: number; showUpRate: number | null };
+  rate: number;
+  crewSize: number;
+  crew: AttendanceWorker[];
+  /** Today's attendance for the crew (IST day) */
+  today: { present: number; total: number };
+  confirmedAt: string;
+  completedAt: string | null;
+}
+
+export interface NotificationView {
+  id: string;
+  type: string;
+  title: string;
+  body: string;
+  href: string | null;
+  read: boolean;
+  createdAt: string;
+  ago: string;
+}
+
+export interface MyBid {
+  id: string;
+  status: BidStatus;
+  kind: "APPLY" | "OFFER";
+  rate: number;
+  crewSize: number;
+  note: string | null;
+  createdAgo: string;
+  job: Job;
+  /** Set once the builder accepted this bid */
+  engagementId?: string;
+}
+
+export interface FeedFilters {
+  /** Straight-line distance cap in km, measured from `origin` */
+  maxKm?: number;
+  /** Minimum daily rate in rupees for the job's best-paid trade */
+  minRate?: number;
+  trades?: TradeSlug[];
+  /** Current position; defaults to the team's base */
+  origin?: { lat: number; lng: number };
+  page?: number;
+}
+
+export interface FeedPage {
+  jobs: Job[];
+  total: number;
+  page: number;
+  pageSize: number;
+  hasMore: boolean;
+  origin: { lat: number; lng: number; fromTeamBase: boolean };
+}

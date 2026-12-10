@@ -248,6 +248,8 @@ model Team {
   crewSize    Int       @default(1)
   yearsExp    Int       @default(0)
   languages   String[]
+  /// Trade slugs the team works in (chosen at onboarding)
+  trades      String[]
   rating      Float     @default(0)
   ratingCount Int       @default(0)
   jobsDone    Int       @default(0)

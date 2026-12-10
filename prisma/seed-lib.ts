@@ -306,7 +306,7 @@ export async function seedDemo(prisma: PrismaClient) {
     const team = await prisma.team.create({
       data: {
         leadId: user.id, name: t.name, kycStatus: t.verified ? "APPROVED" : "PENDING", baseLat: t.baseLat, baseLng: t.baseLng,
-        baseArea: t.baseArea, crewSize: t.crew.length, yearsExp: t.yearsExp, languages: t.languages, rating: t.rating,
+        baseArea: t.baseArea, trades: [...new Set(t.crew.map((c) => c[1]))], crewSize: t.crew.length, yearsExp: t.yearsExp, languages: t.languages, rating: t.rating,
         ratingCount: t.ratingCount, jobsDone: t.jobsDone,
       },
     });
