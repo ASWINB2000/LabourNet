@@ -40,3 +40,6 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 !.env.example
+
+# maplibre worker copied by scripts/copy-maplibre-worker.mjs
+/public/vendor/

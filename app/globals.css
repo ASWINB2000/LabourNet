@@ -383,3 +383,38 @@ select {
     background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.08), transparent);
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Maps (MapLibre). Only loaded on map screens, the rules are cheap.   */
+/* ------------------------------------------------------------------ */
+
+.ln-map .maplibregl-canvas {
+  outline: none;
+}
+.ln-map .maplibregl-ctrl-bottom-right {
+  bottom: var(--attr-b, 0px);
+}
+.ln-map .maplibregl-ctrl.maplibregl-ctrl-attrib {
+  background: color-mix(in srgb, var(--card) 78%, transparent);
+  color: var(--label-2);
+  font-size: 10px;
+  line-height: 14px;
+  border-radius: 10px 0 0 0;
+}
+.ln-map .maplibregl-ctrl.maplibregl-ctrl-attrib.maplibregl-compact {
+  margin: 0 8px 8px 0;
+  border-radius: 12px;
+  min-height: 24px;
+}
+.ln-map .maplibregl-ctrl-attrib a,
+.ln-map .maplibregl-ctrl-attrib-inner {
+  color: var(--label-2);
+}
+.ln-map .maplibregl-marker {
+  will-change: transform;
+}
+@media (prefers-color-scheme: dark) {
+  .ln-map .maplibregl-ctrl-attrib-button {
+    filter: invert(1);
+  }
+}

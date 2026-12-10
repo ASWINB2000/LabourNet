@@ -1,4 +1,5 @@
 import type { Bid, Company, Job, Site, Trade, TradeSlug } from "./types";
+import { haversineKm } from "./geo/distance";
 
 export const trades: Trade[] = [
   { id: "mason", slug: "mason", nameEn: "Mason", nameMl: "മേസൺ", nameHi: "राजमिस्त्री", nameBn: "রাজমিস্ত্রি", typical: [950, 1100], tint: "#EA580C" },
@@ -35,22 +36,34 @@ export const sites: Site[] = [
     name: "Skyline Towers, Block B",
     area: "Kakkanad",
     address: "Seaport–Airport Rd, Kakkanad, Kochi 682030",
-    map: { x: 66, y: 34 },
+    lat: 10.0089,
+    lng: 76.3487,
+    radiusM: 200,
   },
   {
     id: "s2",
     name: "Palm Grove Villas",
     area: "Edappally",
     address: "Edappally–Pukkattupady Rd, Kochi 682024",
-    map: { x: 38, y: 62 },
+    lat: 10.0261,
+    lng: 76.3085,
+    radiusM: 200,
   },
 ];
 
 const otherSites: Site[] = [
-  { id: "s3", name: "Marine Heights", area: "Marine Drive", address: "Marine Drive, Ernakulam, Kochi 682031", map: { x: 22, y: 40 } },
-  { id: "s4", name: "Infopark Phase 2 Annex", area: "Infopark", address: "Infopark Rd, Kakkanad, Kochi 682042", map: { x: 82, y: 22 } },
-  { id: "s5", name: "Lotus Residency", area: "Vyttila", address: "Vyttila Junction, Kochi 682019", map: { x: 52, y: 78 } },
+  { id: "s3", name: "Marine Heights", area: "Fort Kochi", address: "Princess St, Fort Kochi, Kochi 682001", lat: 9.9658, lng: 76.2421, radiusM: 200 },
+  { id: "s4", name: "Infopark Phase 2 Annex", area: "Infopark", address: "Infopark Rd, Kakkanad, Kochi 682042", lat: 10.0159, lng: 76.3419, radiusM: 200 },
+  { id: "s5", name: "Lotus Residency", area: "Vyttila", address: "Vyttila Junction, Kochi 682019", lat: 9.9674, lng: 76.3207, radiusM: 200 },
+  { id: "s6", name: "Backwater Villas, Phase 3", area: "Kaloor", address: "Kaloor–Kadavanthra Rd, Kochi 682017", lat: 9.9969, lng: 76.2995, radiusM: 200 },
+  { id: "s7", name: "Periyar Industrial Yard", area: "Aluva", address: "Aluva–Perumbavoor Rd, Aluva 683101", lat: 10.1076, lng: 76.3516, radiusM: 250 },
+  { id: "s8", name: "Hill Palace Residences", area: "Thrippunithura", address: "Hill Palace Rd, Thrippunithura 682301", lat: 9.9439, lng: 76.3489, radiusM: 200 },
 ];
+
+/** Mock contractor position (between Kakkanad and Edappally). Used for distances and the map's user dot. */
+export const contractorLocation = { lat: 10.015, lng: 76.33, accuracyM: 24 };
+
+const kmFromContractor = (s: Site) => Math.round(haversineKm(contractorLocation, s) * 10) / 10;
 
 export const jobs: Job[] = [
   {
@@ -59,7 +72,7 @@ export const jobs: Job[] = [
     companyId: "co1",
     builder: { name: "Coastline Builders", rating: 4.7, verified: true },
     site: sites[0],
-    distanceKm: 3.2,
+    distanceKm: kmFromContractor(sites[0]),
     requirements: [
       { tradeId: "mason", headcount: 6, rate: 1000 },
       { tradeId: "helper", headcount: 4, rate: 800 },
@@ -82,7 +95,7 @@ export const jobs: Job[] = [
     companyId: "co1",
     builder: { name: "Coastline Builders", rating: 4.7, verified: true },
     site: sites[1],
-    distanceKm: 7.9,
+    distanceKm: kmFromContractor(sites[1]),
     requirements: [
       { tradeId: "tiler", headcount: 6, rate: 1050 },
       { tradeId: "helper", headcount: 4, rate: 800 },
@@ -107,7 +120,7 @@ export const jobs: Job[] = [
     companyId: "co1",
     builder: { name: "Coastline Builders", rating: 4.7, verified: true },
     site: sites[0],
-    distanceKm: 3.2,
+    distanceKm: kmFromContractor(sites[0]),
     requirements: [
       { tradeId: "bar-bender", headcount: 8, rate: 950 },
       { tradeId: "helper", headcount: 4, rate: 800 },
@@ -129,7 +142,7 @@ export const jobs: Job[] = [
     companyId: "co2",
     builder: { name: "Malabar Infra Projects", rating: 4.4, verified: true },
     site: otherSites[1],
-    distanceKm: 5.6,
+    distanceKm: kmFromContractor(otherSites[1]),
     requirements: [
       { tradeId: "mason", headcount: 4, rate: 1050 },
       { tradeId: "helper", headcount: 3, rate: 800 },
@@ -151,7 +164,7 @@ export const jobs: Job[] = [
     companyId: "co3",
     builder: { name: "Greenfield Homes", rating: 4.2, verified: false },
     site: otherSites[2],
-    distanceKm: 9.4,
+    distanceKm: kmFromContractor(otherSites[2]),
     requirements: [{ tradeId: "painter", headcount: 10, rate: 900 }],
     startDate: "2026-12-18",
     endDate: "2027-01-10",
@@ -170,7 +183,7 @@ export const jobs: Job[] = [
     companyId: "co4",
     builder: { name: "Harbour View Constructions", rating: 4.8, verified: true },
     site: otherSites[0],
-    distanceKm: 12.1,
+    distanceKm: kmFromContractor(otherSites[0]),
     requirements: [
       { tradeId: "electrician", headcount: 3, rate: 1100 },
       { tradeId: "helper", headcount: 2, rate: 800 },
@@ -191,8 +204,8 @@ export const jobs: Job[] = [
     title: "Bathroom plumbing, 12 villas",
     companyId: "co5",
     builder: { name: "Backwater Villas Pvt Ltd", rating: 4.5, verified: true },
-    site: otherSites[2],
-    distanceKm: 8.3,
+    site: otherSites[3],
+    distanceKm: kmFromContractor(otherSites[3]),
     requirements: [
       { tradeId: "plumber", headcount: 4, rate: 1000 },
       { tradeId: "helper", headcount: 2, rate: 800 },
@@ -213,8 +226,8 @@ export const jobs: Job[] = [
     title: "Shuttering and formwork, ground slab",
     companyId: "co2",
     builder: { name: "Malabar Infra Projects", rating: 4.4, verified: true },
-    site: otherSites[0],
-    distanceKm: 11.2,
+    site: otherSites[4],
+    distanceKm: kmFromContractor(otherSites[4]),
     requirements: [
       { tradeId: "carpenter", headcount: 6, rate: 1150 },
       { tradeId: "helper", headcount: 4, rate: 800 },
@@ -229,6 +242,28 @@ export const jobs: Job[] = [
     tools: true,
     bidsCount: 0,
     postedAgo: "2 days ago",
+  },
+  {
+    id: "j9",
+    title: "Terrace waterproofing and screed",
+    companyId: "co3",
+    builder: { name: "Greenfield Homes", rating: 4.2, verified: false },
+    site: otherSites[5],
+    distanceKm: kmFromContractor(otherSites[5]),
+    requirements: [
+      { tradeId: "mason", headcount: 3, rate: 1000 },
+      { tradeId: "helper", headcount: 3, rate: 750 },
+    ],
+    startDate: "2026-12-20",
+    endDate: "2026-12-27",
+    hoursPerDay: 8,
+    payModel: "PER_DAY",
+    status: "OPEN",
+    food: true,
+    stay: false,
+    tools: false,
+    bidsCount: 1,
+    postedAgo: "4 hrs ago",
   },
 ];
 

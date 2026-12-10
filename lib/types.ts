@@ -38,8 +38,10 @@ export interface Site {
   name: string;
   area: string;
   address: string;
-  /** Position on the stylised map, in percent */
-  map: { x: number; y: number };
+  lat: number;
+  lng: number;
+  /** Geofence radius for check-in, in metres */
+  radiusM: number;
 }
 
 export interface JobRequirement {
