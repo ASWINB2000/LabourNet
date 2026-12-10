@@ -8,18 +8,22 @@ import { Button } from "@/components/ui/button";
 import { StatusPill, VerifiedBadge } from "@/components/ui/status-pill";
 import { RatingStars } from "@/components/ui/rating-stars";
 import { PriceText } from "./price-text";
+import { ShowUpBadge } from "./show-up-badge";
 
 export function BidCard({
   bid,
   selected,
   accepted,
   best,
+  decided,
   onOpen,
   onAccept,
 }: {
   bid: Bid;
   selected?: boolean;
   accepted?: boolean;
+  /** Another bid on this job was accepted: hide the Accept button */
+  decided?: boolean;
   best?: string;
   onOpen: () => void;
   onAccept: () => void;
@@ -60,6 +64,7 @@ export function BidCard({
             <MapPin className="size-3.5" aria-hidden />
             {bid.distanceKm.toFixed(1)} km away
           </span>
+          {bid.showUpRate !== undefined && <ShowUpBadge rate={bid.showUpRate} />}
         </div>
         <div className="mt-3 flex items-center gap-2">
           <AvatarStack names={bid.crew.map((c) => c.name)} max={5} size="sm" />
@@ -72,6 +77,10 @@ export function BidCard({
           <StatusPill tone="teal" dot={false}>
             <Check className="size-3" strokeWidth={3} aria-hidden />
             Accepted
+          </StatusPill>
+        ) : decided ? (
+          <StatusPill tone="neutral" dot={false}>
+            {bid.status === "REJECTED" ? "Not selected" : "Closed"}
           </StatusPill>
         ) : (
           <Button size="sm" onClick={onAccept} aria-label={`Accept bid from ${bid.teamName}`}>

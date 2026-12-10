@@ -1,10 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
-import { BedDouble, Check, Hammer, Plus, Utensils } from "lucide-react";
-import { sites, trades, typicalRate } from "@/lib/mock";
+import { BedDouble, Check, FileText, Hammer, ImageIcon, Paperclip, Plus, Utensils, X } from "lucide-react";
+import { trades, typicalRate } from "@/lib/trades";
+import { addSiteAction } from "@/app/actions/onboarding";
+import { postJobAction } from "@/app/actions/jobs";
+import { useToast } from "@/components/ui/toast";
+import { siteInputFromPicker } from "@/lib/geo/site-input";
+import { ALLOWED_TYPES, MAX_UPLOAD_BYTES } from "@/lib/storage/validate";
+import { addDays } from "@/lib/dates";
 import type { PayModel, TradeSlug } from "@/lib/types";
 import { cn, daysBetween, formatDay, formatIndian, formatINR } from "@/lib/utils";
 import { LargeTitleNav } from "@/components/ui/large-title-nav";
@@ -45,7 +51,9 @@ const slide = {
   exit: (d: number) => ({ opacity: 0, x: d * -48 }),
 };
 
-export function PostJobFlow() {
+const MAX_FILES = 4;
+
+export function PostJobFlow({ sites: savedSites, today }: { sites: Site[]; today: string }) {
   const router = useRouter();
   const params = useSearchParams();
   const preset = params.get("trade") as TradeSlug | null;
@@ -53,17 +61,25 @@ export function PostJobFlow() {
 
   const [step, setStep] = useState(0);
   const [dir, setDir] = useState(1);
+  const { toast } = useToast();
   const [posting, setPosting] = useState(false);
-  const [posted, setPosted] = useState(false);
+  const [postedId, setPostedId] = useState<string | null>(null);
+  const [postError, setPostError] = useState<string>();
+  const [files, setFiles] = useState<File[]>([]);
+  const [title, setTitle] = useState("");
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [fileError, setFileError] = useState<string>();
 
   const [heads, setHeads] = useState<Partial<Record<TradeSlug, number>>>(
     presetValid ? { [presetValid]: 4 } : {},
   );
   const [customSites, setCustomSites] = useState<Site[]>([]);
-  const [siteId, setSiteId] = useState(sites[0].id);
+  const [siteId, setSiteId] = useState(savedSites[0]?.id ?? "");
+  const [addingSite, setAddingSite] = useState(false);
+  const [siteError, setSiteError] = useState<string>();
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [start, setStart] = useState("2026-12-14");
-  const [end, setEnd] = useState("2026-12-28");
+  const [start, setStart] = useState(addDays(today, 1));
+  const [end, setEnd] = useState(addDays(today, 7));
   const [hours, setHours] = useState(8);
   const [payModel, setPayModel] = useState<PayModel>("PER_DAY");
   const [rates, setRates] = useState<Partial<Record<TradeSlug, string>>>(
@@ -80,23 +96,39 @@ export function PostJobFlow() {
   );
   const headcount = selected.reduce((n, t) => n + (heads[t.id] ?? 0), 0);
   const days = daysBetween(start, end);
-  const allSites = useMemo(() => [...customSites, ...sites], [customSites]);
-  const site = allSites.find((s) => s.id === siteId) ?? sites[0];
+  const allSites = useMemo(() => [...customSites, ...savedSites], [customSites, savedSites]);
+  const site = allSites.find((s) => s.id === siteId) ?? allSites[0];
 
-  const addSite = (r: SitePickerResult) => {
-    const [name, area] = r.address.split(", ");
-    const created: Site = {
-      id: `custom-${customSites.length + 1}`,
-      name: name || "New site",
-      area: area || name || "Kochi",
-      address: r.address,
-      lat: r.lat,
-      lng: r.lng,
-      radiusM: r.radiusM,
-    };
-    setCustomSites((c) => [created, ...c]);
-    setSiteId(created.id);
+  /** Saves the picked site to the company straight away, so it is there next time too. */
+  const addSite = async (r: SitePickerResult) => {
+    setAddingSite(true);
+    setSiteError(undefined);
+    const res = await addSiteAction(siteInputFromPicker(r));
+    setAddingSite(false);
+    if (!res.ok) return setSiteError(res.error);
+    setCustomSites((c) => [res.data, ...c]);
+    setSiteId(res.data.id);
     setPickerOpen(false);
+  };
+
+  const addFiles = (list: FileList | null) => {
+    if (!list) return;
+    setFileError(undefined);
+    const next = [...files];
+    for (const f of Array.from(list)) {
+      if (next.length >= MAX_FILES) return setFileError(`You can attach up to ${MAX_FILES} files.`);
+      if (!(ALLOWED_TYPES as readonly string[]).includes(f.type)) {
+        setFileError(`${f.name} is not a JPEG, PNG, WebP or PDF file.`);
+        continue;
+      }
+      if (f.size > MAX_UPLOAD_BYTES) {
+        setFileError(`${f.name} is larger than 10 MB.`);
+        continue;
+      }
+      next.push(f);
+    }
+    setFiles(next);
+    if (fileInput.current) fileInput.current.value = "";
   };
 
   const rateOf = (slug: TradeSlug) => Number(rates[slug] ?? 0) || 0;
@@ -128,7 +160,7 @@ export function PostJobFlow() {
 
   const valid = [
     selected.length > 0,
-    !!start && !!end && end >= start,
+    !!site && !!start && !!end && end >= start,
     selected.length > 0 && selected.every((t) => rateOf(t.id) > 0),
     true,
     true,
@@ -140,21 +172,44 @@ export function PostJobFlow() {
     window.scrollTo({ top: 0 });
   };
 
-  const post = () => {
+  const post = async () => {
     setPosting(true);
-    window.setTimeout(() => {
-      setPosting(false);
-      setPosted(true);
-    }, 900);
+    setPostError(undefined);
+    const fd = new FormData();
+    fd.set(
+      "payload",
+      JSON.stringify({
+        siteId: site.id,
+        title: title.trim() || undefined,
+        notes: notes.trim() || undefined,
+        startDate: start,
+        endDate: end,
+        hoursPerDay: hours,
+        payModel,
+        food,
+        stay,
+        tools,
+        requirements: selected.map((t) => ({ tradeId: t.id, headcount: heads[t.id] ?? 0, rate: rateOf(t.id) })),
+      }),
+    );
+    for (const f of files) fd.append("files", f);
+    const res = await postJobAction(fd);
+    setPosting(false);
+    if (!res.ok) {
+      setPostError(res.error);
+      toast(res.error, "danger");
+      return;
+    }
+    setPostedId(res.data.jobId);
   };
 
   useEffect(() => {
-    if (!posted) return;
-    const t = window.setTimeout(() => router.push("/b/jobs/j1/bids"), 3600);
+    if (!postedId) return;
+    const t = window.setTimeout(() => router.push(`/b/jobs/${postedId}/bids`), 3600);
     return () => window.clearTimeout(t);
-  }, [posted, router]);
+  }, [postedId, router]);
 
-  if (posted) return <PostedState headcount={headcount} siteName={site.area} />;
+  if (postedId) return <PostedState headcount={headcount} siteName={site.area || site.name} jobId={postedId} />;
 
   return (
     <>
@@ -356,6 +411,14 @@ export function PostJobFlow() {
                   <SwitchRow icon={Hammer} color="#7C3AED" title="Tools provided" sub="Scaffolding and power tools" checked={tools} onChange={setTools} />
                 </InsetGroupedList>
                 <TextField
+                  label="Job title (optional)"
+                  value={title}
+                  maxLength={140}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="Block masonry and plastering, Tower B"
+                  hint="Leave blank and we write one from the trades and site."
+                />
+                <TextField
                   label="Notes for teams (optional)"
                   multiline
                   rows={4}
@@ -363,6 +426,54 @@ export function PostJobFlow() {
                   onChange={(e) => setNotes(e.target.value)}
                   placeholder="Floors, material availability, safety requirements…"
                 />
+                <div>
+                  <div className="mb-1.5 px-1 text-footnote font-medium text-label-2">Drawings and BOQ (optional)</div>
+                  <input
+                    ref={fileInput}
+                    type="file"
+                    multiple
+                    accept="image/jpeg,image/png,image/webp,application/pdf"
+                    onChange={(e) => addFiles(e.target.files)}
+                    className="sr-only"
+                    aria-label="Attach drawings or BOQ"
+                    data-testid="attachment-input"
+                  />
+                  {files.length > 0 && (
+                    <ul className="mb-2 overflow-hidden rounded-card bg-card shadow-card">
+                      {files.map((f, i) => (
+                        <li key={`${f.name}-${i}`} className="relative flex min-h-[56px] items-center gap-3 py-2 pl-4 pr-2 after:absolute after:bottom-0 after:left-[60px] after:right-0 after:h-px after:bg-separator last:after:hidden">
+                          <span className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-primary-tint text-primary-ink">
+                            {f.type === "application/pdf" ? <FileText className="size-5" aria-hidden /> : <ImageIcon className="size-5" aria-hidden />}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-body">{f.name}</span>
+                            <span className="block text-footnote text-label-2">{(f.size / 1024 / 1024).toFixed(1)} MB</span>
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${f.name}`}
+                            onClick={() => setFiles((all) => all.filter((_, j) => j !== i))}
+                            className="grid size-11 place-items-center rounded-full text-label-2 outline-none active:bg-fill"
+                          >
+                            <X className="size-5" aria-hidden />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {files.length < MAX_FILES && (
+                    <button
+                      type="button"
+                      onClick={() => fileInput.current?.click()}
+                      className="flex min-h-[64px] w-full cursor-pointer items-center justify-center gap-2 rounded-card border-2 border-dashed border-separator bg-fill/50 px-4 py-4 text-subhead font-semibold text-primary-ink outline-none active:bg-fill"
+                    >
+                      <Paperclip className="size-5" aria-hidden />
+                      Attach photos or PDFs
+                    </button>
+                  )}
+                  <p className="mt-1.5 px-1 text-footnote text-label-2">JPEG, PNG, WebP or PDF, up to 10 MB each. Only teams who can see the job can open them.</p>
+                  {fileError && <p role="alert" className="mt-1 px-1 text-footnote text-danger-ink">{fileError}</p>}
+                </div>
               </section>
             )}
 
@@ -402,9 +513,11 @@ export function PostJobFlow() {
                     {stay && <Chip icon={BedDouble}>Stay</Chip>}
                     {tools && <Chip icon={Hammer}>Tools</Chip>}
                     {!food && !stay && !tools && <Chip>No extras</Chip>}
+                    {files.length > 0 && <Chip icon={Paperclip}>{files.length} {files.length === 1 ? "file" : "files"}</Chip>}
                   </div>
                   {notes && <p className="rounded-input bg-fill p-3 text-subhead text-label-2">{notes}</p>}
                 </Card>
+                {postError && <p role="alert" className="px-1 text-footnote text-danger-ink">{postError}</p>}
                 <Card className="border border-teal/30 bg-teal-tint p-5 shadow-none">
                   <div className="text-footnote font-medium uppercase tracking-wide text-label-2">
                     Estimated total
@@ -458,7 +571,15 @@ export function PostJobFlow() {
         desktop="modal"
         className="overflow-hidden"
       >
-        {pickerOpen && <SitePicker initial={{ lat: site.lat, lng: site.lng }} initialRadiusM={200} onConfirm={addSite} />}
+        {pickerOpen && (
+          <SitePicker
+            initial={{ lat: site.lat, lng: site.lng }}
+            initialRadiusM={200}
+            confirmLabel={addingSite ? "Saving…" : "Use this site"}
+            onConfirm={addSite}
+          />
+        )}
+        {siteError && <p role="alert" className="px-4 pb-3 text-footnote text-danger-ink">{siteError}</p>}
       </BottomSheet>
     </>
   );
@@ -518,7 +639,7 @@ function SwitchRow({
   );
 }
 
-function PostedState({ headcount, siteName }: { headcount: number; siteName: string }) {
+function PostedState({ headcount, siteName, jobId }: { headcount: number; siteName: string; jobId: string }) {
   return (
     <main className="grid min-h-dvh place-items-center px-6 pb-safe pt-safe lg:pl-0">
       <div className="flex max-w-sm flex-col items-center text-center">
@@ -541,7 +662,7 @@ function PostedState({ headcount, siteName }: { headcount: number; siteName: str
         <p className="mt-2 text-body text-label-2">
           Notifying teams near {siteName} for {headcount} {headcount === 1 ? "worker" : "workers"}…
         </p>
-        <Button href="/b/jobs/j1/bids" className="mt-8" size="lg">
+        <Button href={`/b/jobs/${jobId}/bids`} className="mt-8" size="lg">
           View bids
         </Button>
         <p className="mt-3 text-footnote text-label-3">Taking you to your bids…</p>

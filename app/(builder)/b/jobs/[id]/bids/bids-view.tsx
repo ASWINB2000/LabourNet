@@ -1,8 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { Eye, Gavel, Radio, Users } from "lucide-react";
-import { bidsForJob, getJob, totalHeadcount, tradeById } from "@/lib/mock";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { Gavel, IndianRupee, Radio, Users, WifiOff } from "lucide-react";
+import { acceptBidAction } from "@/app/actions/bids";
+import type { JobBids } from "@/lib/data/bids";
+import { totalHeadcount } from "@/lib/job-utils";
+import { tradeById } from "@/lib/trades";
 import { formatDay } from "@/lib/utils";
 import { useIsDesktop } from "@/lib/hooks";
 import { LargeTitleNav } from "@/components/ui/large-title-nav";
@@ -22,27 +26,49 @@ import { jobStatusPill } from "@/components/domain/job-card";
 
 type Sort = "match" | "price" | "rating" | "distance";
 
-export function BidsView({ jobId }: { jobId: string }) {
-  const job = getJob(jobId)!;
-  const all = bidsForJob(jobId);
+const POLL_MS = 15_000;
+
+export function BidsView({ initial }: { initial: JobBids }) {
+  const router = useRouter();
   const { toast } = useToast();
   const desktop = useIsDesktop();
+  const [data, setData] = useState(initial);
+  const [stale, setStale] = useState(false);
+  const { job, bids: all, acceptedBidId: acceptedId } = data;
 
   const [sort, setSort] = useState<Sort>("match");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [acceptedId, setAcceptedId] = useState<string | null>(null);
-  // Live-ish counters
-  const [views, setViews] = useState(138);
-  const [notified, setNotified] = useState(24);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [error, setError] = useState<string>();
+  const [pending, start] = useTransition();
+  const busy = useRef(false);
+
+  // New bids arrive while the builder is on this screen: poll every 15 s, and again when the tab returns.
+  const refresh = useCallback(async () => {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      const res = await fetch(`/api/jobs/${initial.job.id}/bids`, { cache: "no-store" });
+      if (!res.ok) throw new Error(String(res.status));
+      setData(await res.json());
+      setStale(false);
+    } catch {
+      setStale(true);
+    } finally {
+      busy.current = false;
+    }
+  }, [initial.job.id]);
 
   useEffect(() => {
-    const t = window.setInterval(() => {
-      setViews((v) => v + (Math.random() > 0.5 ? 1 : 0));
-      setNotified((n) => Math.min(31, n + (Math.random() > 0.8 ? 1 : 0)));
-    }, 2600);
-    return () => window.clearInterval(t);
-  }, []);
+    const t = window.setInterval(() => document.visibilityState === "visible" && refresh(), POLL_MS);
+    const onVisible = () => document.visibilityState === "visible" && refresh();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(t);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [refresh]);
 
   const sorted = useMemo(() => {
     const copy = [...all];
@@ -60,10 +86,25 @@ export function BidsView({ jobId }: { jobId: string }) {
 
   // On desktop the first card is selected by default (split view)
   const selected = all.find((b) => b.id === (selectedId ?? (desktop ? sorted[0]?.id : null))) ?? null;
-  const accept = (id: string) => {
-    setAcceptedId(id);
-    setSheetOpen(false);
-    toast("Bid accepted");
+  const decided = !!acceptedId;
+  const confirmBid = all.find((b) => b.id === confirmId) ?? null;
+  const accept = () => {
+    if (!confirmId) return;
+    setError(undefined);
+    start(async () => {
+      const res = await acceptBidAction(confirmId);
+      if (!res.ok) {
+        setError(res.error);
+        toast(res.error, "danger");
+        void refresh();
+        return;
+      }
+      setConfirmId(null);
+      setSheetOpen(false);
+      toast("Bid accepted. The team has been notified.");
+      router.push(`/b/jobs/${job.id}`);
+      router.refresh();
+    });
   };
 
   const bestLabel = (id: string) =>
@@ -82,9 +123,14 @@ export function BidsView({ jobId }: { jobId: string }) {
       <LargeTitleNav
         title="Bids"
         subtitle={job.title}
-        back={{ href: "/b", label: "Home" }}
+        back={{ href: "/b/jobs", label: "Jobs" }}
       />
       <main className="gutter mx-auto w-full max-w-[1120px] pb-10 pt-1">
+        {stale && (
+          <p role="status" className="mb-3 flex items-center gap-2 rounded-card bg-warning/10 px-3.5 py-2.5 text-footnote text-warning-ink">
+            <WifiOff className="size-4 shrink-0" aria-hidden /> Could not refresh bids. Showing the last update; we will keep trying.
+          </p>
+        )}
         {/* Job summary */}
         <Card className="mb-5 overflow-hidden p-0">
           <div className="grid lg:grid-cols-[1.1fr_1fr]">
@@ -99,7 +145,7 @@ export function BidsView({ jobId }: { jobId: string }) {
               <MapPin lat={job.site.lat} lng={job.site.lng} label={job.site.area} />
               <span className="glass absolute left-3 top-3 z-20 inline-flex items-center gap-2 rounded-full py-1.5 pl-2.5 pr-3 text-footnote font-semibold text-label shadow-card ring-1 ring-separator">
                 <Radio className="size-4 text-primary-ink" aria-hidden />
-                Notifying teams nearby…
+                {decided ? "Team confirmed" : "Teams nearby are notified"}
               </span>
             </MapView>
             <div className="space-y-3 p-4">
@@ -116,9 +162,9 @@ export function BidsView({ jobId }: { jobId: string }) {
                 · {totalHeadcount(job)} workers · {job.site.name}
               </div>
               <div className="grid grid-cols-3 gap-2">
-                <Counter icon={Users} value={notified} label="Teams notified" />
-                <Counter icon={Eye} value={views} label="Views" />
-                <Counter icon={Gavel} value={all.length} label="Bids" />
+                <Counter icon={Users} value={String(data.teamsNearby)} label="Teams nearby" />
+                <Counter icon={Gavel} value={String(all.length)} label="Bids" />
+                <Counter icon={IndianRupee} value={all.length ? `₹${Math.min(...all.map((b) => b.rate)).toLocaleString("en-IN")}` : "–"} label="Lowest bid" />
               </div>
             </div>
           </div>
@@ -152,11 +198,12 @@ export function BidsView({ jobId }: { jobId: string }) {
                       best={bestLabel(b.id)}
                       selected={desktop && selected?.id === b.id}
                       accepted={acceptedId === b.id}
+                      decided={decided}
                       onOpen={() => {
                         setSelectedId(b.id);
                         setSheetOpen(true);
                       }}
-                      onAccept={() => accept(b.id)}
+                      onAccept={() => setConfirmId(b.id)}
                     />
                   </li>
                 ))}
@@ -179,8 +226,12 @@ export function BidsView({ jobId }: { jobId: string }) {
                     <Button fullWidth variant="tinted" disabled>
                       Bid accepted
                     </Button>
+                  ) : decided ? (
+                    <Button fullWidth variant="gray" disabled>
+                      Another team was chosen
+                    </Button>
                   ) : (
-                    <Button fullWidth onClick={() => accept(selected.id)}>
+                    <Button fullWidth onClick={() => setConfirmId(selected.id)}>
                       Accept bid · <PriceText amount={selected.rate} unit="/day" size="md" className="text-inherit [&_span]:text-inherit" />
                     </Button>
                   )}
@@ -190,6 +241,36 @@ export function BidsView({ jobId }: { jobId: string }) {
           )}
         </div>
       </main>
+
+      {/* Confirm acceptance */}
+      <BottomSheet
+        open={!!confirmBid}
+        onOpenChange={(o) => !o && setConfirmId(null)}
+        title={confirmBid ? `Accept ${confirmBid.teamName}?` : "Accept bid"}
+        snaps={["half"]}
+        defaultSnap="half"
+        footer={
+          <div className="flex flex-col gap-2">
+            <Button fullWidth loading={pending} onClick={accept}>
+              Accept and confirm team
+            </Button>
+            <Button fullWidth variant="gray" onClick={() => setConfirmId(null)}>
+              Cancel
+            </Button>
+          </div>
+        }
+      >
+        {confirmBid && (
+          <div className="space-y-3 px-4 pb-4 text-callout text-label-2">
+            <p>
+              {confirmBid.teamName} will work on <span className="font-medium text-label">{job.title}</span> at{" "}
+              <span className="font-medium text-label">₹{confirmBid.rate.toLocaleString("en-IN")}/day</span> per worker with a crew of {confirmBid.crewSize}.
+            </p>
+            <p>Other teams that bid are told you chose someone else.</p>
+            {error && <p role="alert" className="text-danger-ink">{error}</p>}
+          </div>
+        )}
+      </BottomSheet>
 
       {/* Phone: bottom sheet */}
       {!desktop && (
@@ -201,11 +282,16 @@ export function BidsView({ jobId }: { jobId: string }) {
           snaps={["half", "full"]}
           defaultSnap="full"
           footer={
-            selected && (
-              <Button fullWidth onClick={() => accept(selected.id)}>
+            selected &&
+            (decided ? (
+              <Button fullWidth variant="gray" disabled>
+                {acceptedId === selected.id ? "Bid accepted" : "Another team was chosen"}
+              </Button>
+            ) : (
+              <Button fullWidth onClick={() => setConfirmId(selected.id)}>
                 Accept bid · ₹{selected.rate.toLocaleString("en-IN")}/day
               </Button>
-            )
+            ))
           }
         >
           {selected && <TeamProfile bid={selected} />}
@@ -215,7 +301,7 @@ export function BidsView({ jobId }: { jobId: string }) {
   );
 }
 
-function Counter({ icon: Icon, value, label }: { icon: typeof Users; value: number; label: string }) {
+function Counter({ icon: Icon, value, label }: { icon: typeof Users; value: string; label: string }) {
   return (
     <div className="rounded-[12px] bg-fill px-3 py-2.5">
       <Icon className="size-4 text-label-2" aria-hidden />

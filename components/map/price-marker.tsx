@@ -14,6 +14,7 @@ export function PriceMarker({
   highlighted = false,
   onSelect,
   ariaLabel,
+  offset,
 }: {
   lat: number;
   lng: number;
@@ -23,8 +24,11 @@ export function PriceMarker({
   highlighted?: boolean;
   onSelect?: () => void;
   ariaLabel?: string;
+  /** Pixel offset that fans the marker out of a cluster (see PriceMarkerLayer) */
+  offset?: [number, number];
 }) {
-  const el = useMarker({ lat, lng, anchor: "bottom", zIndex: selected ? 20 : highlighted ? 10 : 1 });
+  // Stacking: selected above hovered above the rest. The user dot sits at 0, below every marker.
+  const el = useMarker({ lat, lng, anchor: "bottom", zIndex: selected ? 40 : highlighted ? 20 : 10, offset });
   const reduce = useReducedMotion();
   const hot = selected || highlighted;
   return createPortal(

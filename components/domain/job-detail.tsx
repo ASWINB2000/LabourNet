@@ -1,7 +1,6 @@
 "use client";
 
-import { useState } from "react";
-import { BedDouble, CalendarDays, Clock, Hammer, MapPin, Navigation, Utensils } from "lucide-react";
+import { BedDouble, CalendarDays, Clock, FileText, Hammer, ImageIcon, MapPin, Navigation, Paperclip, Utensils } from "lucide-react";
 import type { Job } from "@/lib/types";
 import { headlineRate } from "@/lib/job-utils";
 import { tradeById } from "@/lib/trades";
@@ -72,6 +71,25 @@ export function JobDetail({ job }: { job: Job }) {
         {job.tools && <Chip icon={Hammer}>Tools provided</Chip>}
       </div>
       {job.notes && <p className="rounded-card bg-fill p-3.5 text-subhead text-label-2">{job.notes}</p>}
+      {(job.attachments?.length ?? 0) > 0 && (
+        <InsetGroupedList header="Drawings and BOQ">
+          {job.attachments!.map((a) => (
+            <a
+              key={a.id}
+              href={a.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="relative flex min-h-[52px] items-center gap-3 py-2 pl-4 pr-4 outline-none after:absolute after:bottom-0 after:left-[60px] after:right-0 after:h-px after:bg-separator last:after:hidden active:bg-fill"
+            >
+              <span className="grid size-8 shrink-0 place-items-center rounded-[8px] bg-primary-tint text-primary-ink">
+                {a.mimeType === "application/pdf" ? <FileText className="size-4" aria-hidden /> : <ImageIcon className="size-4" aria-hidden />}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-body">{a.filename}</span>
+              <Paperclip className="size-4 text-label-3" aria-hidden />
+            </a>
+          ))}
+        </InsetGroupedList>
+      )}
     </div>
   );
 }
@@ -93,14 +111,17 @@ export function BidForm({
   onRate,
   crew,
   onCrew,
+  note,
+  onNote,
 }: {
   job: Job;
   rate: number;
   onRate: (v: number) => void;
   crew: number;
   onCrew: (v: number) => void;
+  note: string;
+  onNote: (v: string) => void;
 }) {
-  const [note, setNote] = useState("");
   const days = daysBetween(job.startDate, job.endDate);
   const gross = rate * crew;
   const fee = Math.round(gross * PLATFORM_FEE);
@@ -122,7 +143,8 @@ export function BidForm({
         multiline
         rows={3}
         value={note}
-        onChange={(e) => setNote(e.target.value)}
+        maxLength={500}
+        onChange={(e) => onNote(e.target.value)}
         placeholder="Experience, tools you bring, start date…"
       />
 
@@ -165,14 +187,37 @@ export function JobDetailFooter({
   rate,
   onApply,
   onOffer,
+  applying,
+  existing,
 }: {
   rate: number;
   onApply: () => void;
   onOffer: () => void;
+  applying?: boolean;
+  /** The team's own bid on this job, if any */
+  existing?: { status: "PENDING" | "ACCEPTED" | "REJECTED" | "WITHDRAWN"; rate: number };
 }) {
+  if (existing?.status === "ACCEPTED") {
+    return <Button fullWidth variant="tinted" href="/c/today">You are confirmed for this job · open Today</Button>;
+  }
+  if (existing?.status === "REJECTED") {
+    return <Button fullWidth variant="gray" disabled>The builder chose another team</Button>;
+  }
+  if (existing?.status === "PENDING") {
+    return (
+      <div className="flex flex-col gap-2">
+        <Button fullWidth variant="tinted" disabled>
+          Applied at {formatINR(existing.rate)}/day · waiting
+        </Button>
+        <Button fullWidth variant="gray" onClick={onOffer}>
+          Change my offer
+        </Button>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col gap-2">
-      <Button fullWidth onClick={onApply}>
+      <Button fullWidth loading={applying} onClick={onApply}>
         Apply at {formatINR(rate)}/day
       </Button>
       <Button fullWidth variant="tinted" onClick={onOffer}>

@@ -15,9 +15,12 @@ export interface TabItem {
   emphasis?: boolean;
   /** Match only the exact path (for index tabs) */
   exact?: boolean;
+  /** Extra path prefixes that keep this tab highlighted (e.g. a sub-page reached from the tab) */
+  alsoActive?: string[];
 }
 
 function isActive(pathname: string, item: TabItem) {
+  if (item.alsoActive?.some((p) => pathname === p || pathname.startsWith(p + "/"))) return true;
   if (item.exact) return pathname === item.href;
   return pathname === item.href || pathname.startsWith(item.href + "/");
 }

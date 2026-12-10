@@ -9,7 +9,7 @@ const BLUE = "#0A84FF";
 
 /** Apple-Maps-style blue dot: white ring, soft pulse, and an accuracy halo sized in metres. */
 export function UserLocationDot({ lat, lng, accuracyM }: { lat: number; lng: number; accuracyM?: number }) {
-  const el = useMarker({ lat, lng, anchor: "center", zIndex: 8, pointerEvents: false });
+  const el = useMarker({ lat, lng, anchor: "center", zIndex: 0, pointerEvents: false });
   const { scheme } = useMapContext();
   useCircleLayer("user-accuracy", { lat, lng }, Math.max(accuracyM ?? 0, 1), {
     fillColor: BLUE,

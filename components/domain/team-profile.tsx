@@ -8,6 +8,8 @@ import { RatingStars } from "@/components/ui/rating-stars";
 import { VerifiedBadge } from "@/components/ui/status-pill";
 import { InsetGroupedList } from "@/components/ui/list";
 import { TradeIcon } from "./trade-icon";
+import { ShowUpBadge } from "./show-up-badge";
+import { WorkerBadges } from "./worker-badges";
 
 function Stat({ icon: Icon, value, label }: { icon: typeof Star; value: string; label: string }) {
   return (
@@ -43,22 +45,29 @@ export function TeamProfile({ bid }: { bid: Bid }) {
         <Stat icon={Briefcase} value={String(bid.jobsDone)} label="Jobs done" />
         <Stat icon={Calendar} value={`${bid.yearsExp} yrs`} label="Experience" />
       </div>
+      {bid.showUpRate !== undefined && (
+        <div className="-mt-2 flex items-center justify-between rounded-card bg-fill px-4 py-2.5 text-subhead">
+          <span className="text-label-2">Show-up rate, last 90 days</span>
+          <ShowUpBadge rate={bid.showUpRate} withLabel={false} />
+        </div>
+      )}
 
       <blockquote className="rounded-card bg-primary-tint p-3.5 text-subhead text-label">
         <span className="mb-0.5 block text-footnote font-semibold text-primary-ink">Note from {bid.lead.split(" ")[0]}</span>
-        {bid.note}
+        {bid.note || "No note."}
       </blockquote>
 
       <InsetGroupedList header={`Crew · ${bid.crewSize} workers`}>
         {bid.crew.map((m) => (
           <div
-            key={m.name}
+            key={m.id ?? m.name}
             className="relative flex min-h-[56px] items-center gap-3 py-2 pl-4 pr-4 after:absolute after:bottom-0 after:left-[64px] after:right-0 after:h-px after:bg-separator after:content-[''] last:after:hidden"
           >
             <TradeIcon trade={m.tradeId} size="sm" />
             <div className="min-w-0 flex-1">
               <div className="truncate text-body">{m.name}</div>
               <div className="text-footnote text-label-2">{tradeById(m.tradeId).nameEn}</div>
+              <WorkerBadges idVerified={m.idVerified} athidhiVerified={m.athidhiVerified} />
             </div>
             <span className="text-footnote text-label-2">{m.years} yrs</span>
           </div>
@@ -69,6 +78,7 @@ export function TeamProfile({ bid }: { bid: Bid }) {
         <h4 className="mb-2 px-1 text-footnote font-medium uppercase tracking-wide text-label-2">
           Reviews
         </h4>
+        {bid.reviews.length === 0 && <p className="rounded-card bg-fill p-3.5 text-subhead text-label-2">No written reviews yet.</p>}
         <div className="space-y-2.5">
           {bid.reviews.map((r) => (
             <figure key={r.author} className="rounded-card bg-fill p-3.5">

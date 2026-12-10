@@ -1,45 +1,22 @@
 "use client";
 
-import type { ReactNode } from "react";
-import { Crosshair, LocateFixed } from "lucide-react";
+import { LocateFixed } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-function GlassButton({
-  label,
-  onClick,
-  active,
-  children,
-}: {
-  label: string;
-  onClick?: () => void;
-  active?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      onClick={onClick}
-      className={cn(
-        "glass grid size-11 cursor-pointer place-items-center rounded-[14px] shadow-float ring-1 ring-separator outline-none transition-transform active:scale-95",
-        active ? "text-info-ink" : "text-label",
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
-/** Floating glass buttons, 44px, top-right and safe-area aware. Render inside <MapView>. */
+/**
+ * One floating "locate" button (44px, top-right, safe-area aware). Render inside <MapView>.
+ * The caller decides what it does: recentre on the user's position when it is known, otherwise
+ * on the site or the main feature of the map.
+ */
 export function MapControls({
-  onRecenter,
   onLocate,
   locating,
+  label = "Show my location",
   className,
 }: {
-  onRecenter?: () => void;
-  onLocate?: () => void;
+  onLocate: () => void;
   locating?: boolean;
+  label?: string;
   className?: string;
 }) {
   return (
@@ -49,16 +26,17 @@ export function MapControls({
         className,
       )}
     >
-      {onRecenter && (
-        <GlassButton label="Recenter map" onClick={onRecenter}>
-          <Crosshair className="size-[22px]" strokeWidth={1.75} aria-hidden />
-        </GlassButton>
-      )}
-      {onLocate && (
-        <GlassButton label="Show my location" onClick={onLocate} active={locating}>
-          <LocateFixed className="size-[22px]" strokeWidth={1.75} aria-hidden />
-        </GlassButton>
-      )}
+      <button
+        type="button"
+        aria-label={label}
+        onClick={onLocate}
+        className={cn(
+          "glass grid size-11 cursor-pointer place-items-center rounded-[14px] shadow-float ring-1 ring-separator outline-none transition-transform active:scale-95",
+          locating ? "text-info-ink" : "text-label",
+        )}
+      >
+        <LocateFixed className="size-[22px]" strokeWidth={1.75} aria-hidden />
+      </button>
     </div>
   );
 }

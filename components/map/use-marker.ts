@@ -14,12 +14,15 @@ export function useMarker({
   anchor = "center",
   zIndex,
   pointerEvents = true,
+  offset,
 }: {
   lat: number;
   lng: number;
   anchor?: PositionAnchor;
   zIndex?: number;
   pointerEvents?: boolean;
+  /** Pixel offset from the anchored position (used to fan out colliding markers) */
+  offset?: [number, number];
 }): HTMLDivElement {
   const { map, maplibregl } = useMapContext();
   const [el] = useState(() => document.createElement("div"));
@@ -35,6 +38,12 @@ export function useMarker({
   useEffect(() => {
     marker.setLngLat([lng, lat]);
   }, [marker, lat, lng]);
+
+  const dx = offset?.[0] ?? 0;
+  const dy = offset?.[1] ?? 0;
+  useEffect(() => {
+    marker.setOffset([dx, dy]);
+  }, [marker, dx, dy]);
 
   useEffect(() => {
     const style = marker.getElement().style;

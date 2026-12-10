@@ -59,6 +59,16 @@ export function JobCard({
         <div className="flex items-start gap-3">
           <TradeIconCluster job={job} />
           <div className="min-w-0 flex-1">
+            {(job.invited || job.myBid) && (
+              <div className="mb-1 flex flex-wrap gap-1.5">
+                {job.invited && <StatusPill tone="info" dot={false}>Invited</StatusPill>}
+                {job.myBid && (
+                  <StatusPill tone={job.myBid.status === "ACCEPTED" ? "teal" : job.myBid.status === "REJECTED" ? "neutral" : "primary"} dot={false}>
+                    {job.myBid.status === "ACCEPTED" ? "Accepted" : job.myBid.status === "REJECTED" ? "Not selected" : `Applied · ₹${job.myBid.rate.toLocaleString("en-IN")}`}
+                  </StatusPill>
+                )}
+              </div>
+            )}
             <h3 className="line-clamp-2 text-headline text-label">{job.title}</h3>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-footnote text-label-2">
               <span className="truncate">{job.builder.name}</span>

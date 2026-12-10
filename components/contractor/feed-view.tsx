@@ -1,16 +1,23 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import type { Map as MapLibreMap } from "maplibre-gl";
-import { ArrowLeft, Bell, List, Map as MapIcon, Navigation, Wallet } from "lucide-react";
-import type { Job } from "@/lib/types";
-import { contractorLocation, feedJobs, headlineRate, totalHeadcount, trades } from "@/lib/mock";
+import { ArrowLeft, Gavel, List, LocateFixed, Map as MapIcon, Navigation, RefreshCw, TriangleAlert, Wallet } from "lucide-react";
+import { fetchFeedAction } from "@/app/actions/feed";
+import { submitBidAction } from "@/app/actions/bids";
+import type { FeedPage, Job, TeamSummary, TradeSlug } from "@/lib/types";
+import { headlineRate, totalHeadcount } from "@/lib/job-utils";
+import { trades } from "@/lib/trades";
+import { useGeolocation } from "@/lib/geo/use-geolocation";
 import { useIsDesktop } from "@/lib/hooks";
 import { cn, formatINR } from "@/lib/utils";
 import { LargeTitleNav } from "@/components/ui/large-title-nav";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { FilterChip } from "@/components/ui/chip";
-import { IconButton, Button } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
+import { Skeleton, SkeletonCard } from "@/components/ui/skeleton";
+import { NotificationBell } from "@/components/shells/notification-bell";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useToast } from "@/components/ui/toast";
@@ -18,7 +25,7 @@ import { JobCard } from "@/components/domain/job-card";
 import { MapView } from "@/components/map/map-view";
 import { MapFit } from "@/components/map/map-fit";
 import { MapControls } from "@/components/map/map-controls";
-import { PriceMarker } from "@/components/map/price-marker";
+import { PriceMarkerLayer } from "@/components/map/price-marker-layer";
 import { UserLocationDot } from "@/components/map/user-location-dot";
 import { moveCamera } from "@/components/map/map-motion";
 import { BidForm, JobDetail, JobDetailFooter } from "@/components/domain/job-detail";
@@ -26,44 +33,100 @@ import { Search } from "lucide-react";
 
 type View = "list" | "map";
 
-export default function ContractorFeed() {
+export function FeedView({ initial, team, openJobId }: { initial: FeedPage; team: TeamSummary; openJobId?: string }) {
   const { toast } = useToast();
+  const base = useMemo(() => ({ lat: team.baseLat, lng: team.baseLng }), [team.baseLat, team.baseLng]);
   const [view, setView] = useState<View>("list");
-  const [tradeSel, setTradeSel] = useState<string[]>([]);
+  const [tradeSel, setTradeSel] = useState<TradeSlug[]>([]);
   const [near, setNear] = useState(false);
   const [highPay, setHighPay] = useState(false);
+  const [nearMe, setNearMe] = useState(false);
 
   const desktop = useIsDesktop();
+  const geo = useGeolocation(true);
   const mapRef = useRef<MapLibreMap | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
 
-  const [job, setJob] = useState<Job | null>(null);
-  const [open, setOpen] = useState(false);
+  // Deep link from a "you were invited" notification: /c?job=<id>
+  const [deepJob] = useState(() => (openJobId ? initial.jobs.find((x) => x.id === openJobId) ?? null : null));
+  const [job, setJob] = useState<Job | null>(deepJob);
+  const [open, setOpen] = useState(deepJob !== null);
   const [mode, setMode] = useState<"detail" | "offer">("detail");
-  const [rate, setRate] = useState(0);
-  const [crew, setCrew] = useState(0);
+  const [rate, setRate] = useState(deepJob ? (deepJob.myBid?.rate ?? headlineRate(deepJob)) : 0);
+  const [crew, setCrew] = useState(deepJob ? Math.max(1, Math.min(totalHeadcount(deepJob), team.crewSize)) : 1);
+  const [note, setNote] = useState("");
+  const [applying, startApply] = useTransition();
 
-  const jobs = useMemo(
-    () =>
-      feedJobs.filter(
-        (j) =>
-          (tradeSel.length === 0 || j.requirements.some((r) => tradeSel.includes(r.tradeId))) &&
-          (!near || j.distanceKm <= 10) &&
-          (!highPay || headlineRate(j) >= 1000),
-      ),
-    [tradeSel, near, highPay],
+  // Results: the server-rendered first page, replaced whenever the filters change.
+  const [jobs, setJobs] = useState<Job[]>(initial.jobs);
+  const [page, setPage] = useState(initial.page);
+  const [hasMore, setHasMore] = useState(initial.hasMore);
+  const [total, setTotal] = useState(initial.total);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string>();
+  // Position rounded to ~100 m so GPS jitter does not refetch the feed.
+  const oLat = nearMe && geo.fix ? Math.round(geo.fix.lat * 1000) / 1000 : undefined;
+  const oLng = nearMe && geo.fix ? Math.round(geo.fix.lng * 1000) / 1000 : undefined;
+  const origin = useMemo(() => (oLat !== undefined && oLng !== undefined ? { lat: oLat, lng: oLng } : undefined), [oLat, oLng]);
+  const filtersKey = JSON.stringify([tradeSel, near, highPay, origin ?? null]);
+  const loadedKey = useRef(filtersKey);
+  const reqId = useRef(0);
+
+  const load = useCallback(
+    async (p: number, append: boolean) => {
+      const id = ++reqId.current;
+      setLoading(true);
+      setError(undefined);
+      const res = await fetchFeedAction({
+        trades: tradeSel.length ? tradeSel : undefined,
+        maxKm: near ? 10 : undefined,
+        minRate: highPay ? 1000 : undefined,
+        origin,
+        page: p,
+      });
+      if (id !== reqId.current) return;
+      setLoading(false);
+      if (!res.ok) return setError(res.error);
+      setJobs((cur) => (append ? [...cur, ...res.data.jobs] : res.data.jobs));
+      setPage(res.data.page);
+      setHasMore(res.data.hasMore);
+      setTotal(res.data.total);
+    },
+    [tradeSel, near, highPay, origin],
   );
 
-  const toggleTrade = (id: string) =>
+  useEffect(() => {
+    if (loadedKey.current === filtersKey) return;
+    loadedKey.current = filtersKey;
+    void load(1, false);
+  }, [filtersKey, load]);
+
+  const toggleTrade = (id: TradeSlug) =>
     setTradeSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
 
   const openJob = (j: Job) => {
     setJob(j);
     setMode("detail");
-    setRate(headlineRate(j));
-    setCrew(Math.min(totalHeadcount(j), 10));
+    setRate(j.myBid?.rate ?? headlineRate(j));
+    setCrew(Math.max(1, Math.min(totalHeadcount(j), team.crewSize)));
+    setNote("");
     setOpen(true);
+  };
+
+  const send = (kind: "APPLY" | "OFFER") => {
+    if (!job) return;
+    const useRate = kind === "APPLY" ? headlineRate(job) : rate;
+    const useCrew = kind === "APPLY" ? Math.max(1, Math.min(totalHeadcount(job), team.crewSize)) : crew;
+    startApply(async () => {
+      const res = await submitBidAction({ jobId: job.id, kind, rate: useRate, crewSize: useCrew, note: kind === "OFFER" ? note.trim() || undefined : undefined });
+      if (!res.ok) return toast(res.error, "danger");
+      const myBid = { id: job.myBid?.id ?? "pending", status: "PENDING" as const, rate: useRate };
+      setJobs((cur) => cur.map((j) => (j.id === job.id ? { ...j, myBid, bidsCount: j.bidsCount + (res.data.revised ? 0 : 1) } : j)));
+      setJob((j) => (j ? { ...j, myBid } : j));
+      setOpen(false);
+      toast(kind === "APPLY" ? `Applied at ₹${useRate.toLocaleString("en-IN")}/day` : `Offer sent at ₹${useRate.toLocaleString("en-IN")}/day`);
+    });
   };
 
   const activeId = selectedId && jobs.some((j) => j.id === selectedId) ? selectedId : null;
@@ -81,9 +144,10 @@ export default function ContractorFeed() {
     openJob(j);
   };
 
+  const userPos = geo.fix;
   const fitPoints = useMemo(
-    () => [contractorLocation, ...jobs.map((j) => ({ lat: j.site.lat, lng: j.site.lng }))],
-    [jobs],
+    () => [userPos ? { lat: userPos.lat, lng: userPos.lng } : base, ...jobs.map((j) => ({ lat: j.site.lat, lng: j.site.lng }))],
+    [jobs, userPos, base],
   );
   const fitPadding = useMemo(
     () =>
@@ -92,23 +156,13 @@ export default function ContractorFeed() {
         : { top: 176, bottom: 260, left: 56, right: 104 },
     [desktop],
   );
-  const recenter = useCallback(() => {
+  /** One locate button: your position when we have it, otherwise your team base. */
+  const locate = () => {
     const map = mapRef.current;
     if (!map) return;
-    const lngs = fitPoints.map((p) => p.lng);
-    const lats = fitPoints.map((p) => p.lat);
-    const cam = map.cameraForBounds(
-      [
-        [Math.min(...lngs), Math.min(...lats)],
-        [Math.max(...lngs), Math.max(...lats)],
-      ],
-      { padding: fitPadding, maxZoom: 14 },
-    );
-    if (cam) moveCamera(map, { center: cam.center, zoom: cam.zoom, fly: true, duration: 900 });
-  }, [fitPoints, fitPadding]);
-  const locateMe = () => {
-    const map = mapRef.current;
-    if (map) moveCamera(map, { center: [contractorLocation.lng, contractorLocation.lat], zoom: 14.5, fly: true, duration: 900 });
+    const at = userPos ?? base;
+    moveCamera(map, { center: [at.lng, at.lat], zoom: 14, fly: true, duration: 900 });
+    if (!userPos && geo.status === "denied") toast("Location is off, centred on your team base", "info");
   };
 
   const chips = (
@@ -118,6 +172,16 @@ export default function ContractorFeed() {
       </FilterChip>
       <FilterChip selected={highPay} onToggle={() => setHighPay((v) => !v)} icon={Wallet}>
         ₹1,000+/day
+      </FilterChip>
+      <FilterChip
+        selected={nearMe}
+        onToggle={() => {
+          if (!nearMe && !geo.fix) return toast("Waiting for your location. Allow location access and try again.", "info");
+          setNearMe((v) => !v);
+        }}
+        icon={LocateFixed}
+      >
+        Near me
       </FilterChip>
       <span className="mx-0.5 my-1.5 w-px shrink-0 bg-separator" aria-hidden />
       {trades.map((t) => (
@@ -140,18 +204,20 @@ export default function ContractorFeed() {
     />
   );
 
+  const filtered = tradeSel.length > 0 || near || highPay || nearMe;
   const empty = (
     <EmptyState
       icon={Search}
-      title="No jobs match"
-      description="Try removing a filter to see more work near you."
+      title={filtered ? "No jobs match" : "No open jobs right now"}
+      description={filtered ? "Try removing a filter to see more work near you." : "New jobs near your base appear here as builders post them. We will notify you."}
       action={
-        <Button
+        filtered && <Button
           variant="tinted"
           onClick={() => {
             setTradeSel([]);
             setNear(false);
             setHighPay(false);
+            setNearMe(false);
           }}
         >
           Clear filters
@@ -160,42 +226,88 @@ export default function ContractorFeed() {
     />
   );
 
+  const subtitle = `${team.baseArea} · ${total} open ${total === 1 ? "job" : "jobs"}`;
+
+  /** Shared by the list and the map sheet: skeletons while loading, an error card, the cards, "load more". */
+  const results = (variant: "list" | "sheet") => {
+    if (error) {
+      return (
+        <EmptyState
+          icon={TriangleAlert}
+          title="Could not load jobs"
+          description={error}
+          action={
+            <Button variant="tinted" onClick={() => load(1, false)} leading={<RefreshCw className="size-4" aria-hidden />}>
+              Try again
+            </Button>
+          }
+        />
+      );
+    }
+    if (loading && (variant === "list" || jobs.length === 0) && !(page > 1)) {
+      return (
+        <div className={variant === "list" ? "grid gap-3 lg:grid-cols-2" : "space-y-3"} aria-busy="true" aria-label="Loading jobs">
+          {Array.from({ length: variant === "list" ? 4 : 2 }, (_, i) => (
+            <SkeletonCard key={i} />
+          ))}
+        </div>
+      );
+    }
+    if (jobs.length === 0) return empty;
+    return (
+      <>
+        <ul className={variant === "list" ? "grid gap-3 lg:grid-cols-2" : "space-y-3"} data-testid="feed-list">
+          {jobs.map((j) =>
+            variant === "list" ? (
+              <li key={j.id}>
+                <JobCard job={j} variant="feed" onClick={() => openJob(j)} className="h-full" />
+              </li>
+            ) : (
+              <li key={j.id} onMouseEnter={() => setHoverId(j.id)} onMouseLeave={() => setHoverId(null)}>
+                <JobCard job={j} variant="feed" onClick={() => selectJob(j)} className={cn(activeId === j.id && "ring-2 ring-primary")} />
+              </li>
+            ),
+          )}
+        </ul>
+        {hasMore && (
+          <div className="mt-4 flex justify-center">
+            <Button variant="gray" loading={loading} onClick={() => load(page + 1, true)}>
+              Show more jobs
+            </Button>
+          </div>
+        )}
+        {loading && page === 1 && <Skeleton className="mt-3 h-1 w-full" />}
+      </>
+    );
+  };
+
   return (
     <>
       {view === "list" ? (
         <>
           <LargeTitleNav
             title="Jobs near you"
-            subtitle={`Kochi · ${jobs.length} open ${jobs.length === 1 ? "job" : "jobs"}`}
+            subtitle={subtitle}
             right={
-              <IconButton label="Notifications">
-                <Bell className="size-6" strokeWidth={1.75} aria-hidden />
-              </IconButton>
+              <>
+                <Link href="/c/bids" aria-label="My bids" className="inline-flex size-11 items-center justify-center rounded-full text-primary-ink outline-none">
+                  <Gavel className="size-6" strokeWidth={1.75} aria-hidden />
+                </Link>
+                <NotificationBell href="/c/notifications" />
+              </>
             }
           >
             <div className="max-w-md">{toggle}</div>
             <div className="mt-2.5">{chips}</div>
           </LargeTitleNav>
-          <main className="gutter mx-auto w-full max-w-[1120px] pb-10 pt-1">
-            {jobs.length === 0 ? (
-              empty
-            ) : (
-              <ul className="grid gap-3 lg:grid-cols-2">
-                {jobs.map((j) => (
-                  <li key={j.id}>
-                    <JobCard job={j} variant="feed" onClick={() => openJob(j)} className="h-full" />
-                  </li>
-                ))}
-              </ul>
-            )}
-          </main>
+          <main className="gutter mx-auto w-full max-w-[1120px] pb-10 pt-1">{results("list")}</main>
         </>
       ) : (
         <>
           <div className="fixed inset-0 z-0 lg:left-[var(--sidebar-w)]">
             <MapView
               className="size-full [--attr-b:calc(206px+env(safe-area-inset-bottom))] lg:[--attr-b:0px]"
-              center={contractorLocation}
+              center={userPos ?? base}
               zoom={11.5}
               label="Map of jobs near you"
               onReady={(m) => {
@@ -203,26 +315,25 @@ export default function ContractorFeed() {
               }}
             >
               <MapFit points={fitPoints} padding={fitPadding} maxZoom={14} />
-              <UserLocationDot
-                lat={contractorLocation.lat}
-                lng={contractorLocation.lng}
-                accuracyM={contractorLocation.accuracyM}
+              {userPos && <UserLocationDot lat={userPos.lat} lng={userPos.lng} accuracyM={userPos.accuracyM} />}
+              <PriceMarkerLayer
+                items={jobs.map((j) => ({
+                  id: j.id,
+                  lat: j.site.lat,
+                  lng: j.site.lng,
+                  label: formatINR(headlineRate(j)),
+                  ariaLabel: `${j.title}, ${formatINR(headlineRate(j))} per day`,
+                }))}
+                selectedId={activeId}
+                hoverId={hoverId}
+                onSelect={(id) => {
+                  const j = jobs.find((x) => x.id === id);
+                  if (j) selectJob(j);
+                }}
               />
-              {jobs.map((j) => (
-                <PriceMarker
-                  key={j.id}
-                  lat={j.site.lat}
-                  lng={j.site.lng}
-                  label={formatINR(headlineRate(j))}
-                  ariaLabel={`${j.title}, ${formatINR(headlineRate(j))} per day`}
-                  selected={activeId === j.id}
-                  highlighted={hoverId === j.id}
-                  onSelect={() => selectJob(j)}
-                />
-              ))}
               <MapControls
-                onRecenter={recenter}
-                onLocate={locateMe}
+                onLocate={locate}
+                label={userPos ? "Show my location" : "Centre on my team base"}
                 className="top-[calc(max(12px,env(safe-area-inset-top))+116px)] lg:top-[136px]"
               />
             </MapView>
@@ -236,27 +347,14 @@ export default function ContractorFeed() {
           <BottomSheet
             open
             modal={false}
-            title={`${jobs.length} jobs near you`}
+            title={`${total} ${total === 1 ? "job" : "jobs"} near you`}
             snaps={["peek", "half", "full"]}
             defaultSnap="peek"
             peekHeight={150}
             bottomOffset={49}
             desktop="panel"
           >
-            <div className="space-y-3 px-4 pb-6 lg:px-6">
-              {jobs.length === 0
-                ? empty
-                : jobs.map((j) => (
-                    <div key={j.id} onMouseEnter={() => setHoverId(j.id)} onMouseLeave={() => setHoverId(null)}>
-                      <JobCard
-                        job={j}
-                        variant="feed"
-                        onClick={() => selectJob(j)}
-                        className={cn(activeId === j.id && "ring-2 ring-primary")}
-                      />
-                    </div>
-                  ))}
-            </div>
+            <div className="px-4 pb-6 lg:px-6">{results("sheet")}</div>
           </BottomSheet>
         </>
       )}
@@ -273,30 +371,18 @@ export default function ContractorFeed() {
             mode === "detail" ? (
               <JobDetailFooter
                 rate={headlineRate(job)}
-                onApply={() => {
-                  setOpen(false);
-                  toast(`Applied at ${formatINR(headlineRate(job))}/day`);
-                }}
+                applying={applying}
+                existing={job.myBid ? { status: job.myBid.status, rate: job.myBid.rate } : undefined}
+                onApply={() => send("APPLY")}
                 onOffer={() => setMode("offer")}
               />
             ) : (
               <div className="flex gap-2">
-                <Button
-                  variant="gray"
-                  className="w-[56px] px-0"
-                  aria-label="Back to job"
-                  onClick={() => setMode("detail")}
-                >
+                <Button variant="gray" className="w-[56px] px-0" aria-label="Back to job" onClick={() => setMode("detail")}>
                   <ArrowLeft className="size-5" aria-hidden />
                 </Button>
-                <Button
-                  fullWidth
-                  onClick={() => {
-                    setOpen(false);
-                    toast(`Offer sent at ${formatINR(rate)}/day`);
-                  }}
-                >
-                  Send offer
+                <Button fullWidth loading={applying} onClick={() => send("OFFER")}>
+                  {job.myBid ? "Update offer" : "Send offer"}
                 </Button>
               </div>
             )
@@ -305,11 +391,11 @@ export default function ContractorFeed() {
           {mode === "detail" ? (
             <JobDetail job={job} />
           ) : (
-            <BidForm job={job} rate={rate} onRate={setRate} crew={crew} onCrew={setCrew} />
+            <BidForm job={job} rate={rate} onRate={setRate} crew={crew} onCrew={setCrew} note={note} onNote={setNote} />
           )}
         </BottomSheet>
       )}
-      <span className={cn("sr-only")} aria-live="polite">
+      <span className="sr-only" aria-live="polite">
         {jobs.length} jobs shown
       </span>
     </>
