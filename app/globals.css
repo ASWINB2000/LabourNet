@@ -13,7 +13,7 @@
   --elevated: #ffffff;
   --grouped-fill: rgba(120, 120, 128, 0.12);
   --grouped-fill-strong: rgba(120, 120, 128, 0.2);
-  --bar: rgba(249, 249, 249, 0.82);
+  --bar: rgba(249, 249, 249, 0.92);
   --separator: rgba(60, 60, 67, 0.18);
   --separator-strong: rgba(60, 60, 67, 0.32);
 
@@ -70,7 +70,7 @@
     --elevated: #2c2c2e;
     --grouped-fill: rgba(120, 120, 128, 0.24);
     --grouped-fill-strong: rgba(120, 120, 128, 0.36);
-    --bar: rgba(29, 29, 31, 0.78);
+    --bar: rgba(29, 29, 31, 0.9);
     --separator: rgba(84, 84, 88, 0.6);
     --separator-strong: rgba(84, 84, 88, 0.9);
 
