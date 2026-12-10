@@ -191,6 +191,42 @@ model DailyConfirmation { id String @id @default(cuid()) engagementId String dat
 
 ---
 
+### 4.7 Market inspirations, and what we take from each
+
+| Player | What they do | What we borrow |
+|---|---|---|
+| **Project Hero** (Bengaluru, seed-funded) | Construction labour marketplace **plus contractor software**: attendance, daily wage reports, online salary payment | Give contractors **free crew-management tools** (roster, attendance, wage sheet). Tools are what keep them on the platform between jobs |
+| **Captech eFORCE** | Started as a marketplace where developers post requirements with BOQ, drawings, scope and timelines; relaunched as a labour-management app for contractors | Allow **attachments on job posts** (drawings/BOQ photos). Their pivot is a warning: a pure marketplace gets bypassed, and workflow keeps people |
+| **Digital Labour Chowk** | Digitised labour junctions; free for workers, employers pay a small fee per profile view | Workers never pay. Keep the worker flow almost zero-effort |
+| **Bandhoo** | Marketplace for SME contractors and workers | Same segment, so validates the demand |
+| **Bhailog** (Kollam) | Job aggregator for migrant workers in Kerala | A local competitor for worker attention; we win on builder demand and guaranteed pay |
+| **Traba / Indeed Flex / Job & Talent** (US/EU staffing) | Pay only for filled shifts; two-way ratings; **fill-rate and no-show stats** shown publicly; supervisors alerted to no-shows in real time | **"Pay only for workers who show up"** promise; show each team's **show-up rate** on bid cards; **no-show alert + one-tap replacement request** at shift start |
+| **Athidhi Kerala** (state portal) | Registration of migrant workers | **"Athidhi registered" badge** on worker profiles (manually verified in the MVP) |
+| **Urban Company / Uber** | Category grid and booking flow; map with bottom sheet and live status | Already in the UI. Add **"Rebook this team"** on completed jobs, as UC does with favourite professionals |
+
+**Features added to the MVP because of this:**
+1. Contractor **wage sheet**: per-worker days × rate, mark each worker paid (UPI link), export as PDF/CSV
+2. **Show-up rate** and on-time stats on team profiles and bid cards
+3. **No-show alert** to the builder 30 min after shift start, with a "Request replacement" button that re-opens the job for the missing headcount
+4. **Rebook team** from a completed job (sends a direct offer to that team first)
+5. **Attachments** (photos/PDF of drawings, BOQ) on job posts
+6. **Athidhi / ID verified** badges
+
+### 4.8 Delivery order (revised)
+| Step | Scope |
+|---|---|
+| ✅ 1 | PWA shell, design system, hero screens on mock data |
+| ✅ 2 | OpenStreetMap maps (MapLibre + OpenFreeMap + Photon) |
+| 3 | **Core loop on a real database:** phone OTP auth (dev OTP provider until MSG91 is set up), Postgres + Prisma, builder company/sites/post job with attachments, contractor team + roster, nearby job feed, bids, accept → engagement, GPS check-in/out records, in-app notifications, rebook |
+| 4 | **Attendance:** kiosk-mode face check-in with liveness, random spot checks, check-out, supervisor daily confirmation, no-show alert + replacement, show-up rate |
+| 5 | **Money:** Razorpay test mode (collect advance/milestones, hold, payouts), invoices, contractor wage sheet |
+| 6 | **Ops admin + trust:** KYC queue, manual match, disputes, payouts, ratings, badges |
+| 7 | **Pilot hardening:** i18n (ml/hi/bn), Web Push + WhatsApp templates, E2E tests, deploy |
+
+Steps 3–4 need no outside accounts. Step 5 needs a Razorpay account (test mode is enough to build); step 7 needs WhatsApp Business API and SMS OTP accounts.
+
+---
+
 ## 5. Data model (Prisma, first cut)
 
 ```prisma
