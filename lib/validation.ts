@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EMBEDDING_LENGTH } from "./face/constants";
 import { trades } from "./trades";
 
 const tradeSlugs = trades.map((t) => t.slug) as [string, ...string[]];
@@ -58,6 +59,8 @@ export const requirementInputSchema = z.object({
   rate: z.number().int().min(1, "Set a rate for every trade.").max(1_000_000),
 });
 
+export const shiftTimeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 08:00.");
+
 const dayString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a date.");
 
 export const jobInputSchema = z
@@ -74,8 +77,11 @@ export const jobInputSchema = z
     tools: z.boolean().default(false),
     requirements: z.array(requirementInputSchema).min(1, "Pick at least one trade."),
     invitedTeamId: z.string().optional(),
+    shiftStart: shiftTimeSchema.optional(),
+    shiftEnd: shiftTimeSchema.optional(),
   })
   .refine((j) => j.endDate >= j.startDate, { message: "End date must be on or after the start date.", path: ["endDate"] })
+  .refine((j) => !j.shiftStart || !j.shiftEnd || j.shiftEnd > j.shiftStart, { message: "Shift end must be after the start.", path: ["shiftEnd"] })
   .refine((j) => new Set(j.requirements.map((r) => r.tradeId)).size === j.requirements.length, {
     message: "Each trade can only appear once.",
     path: ["requirements"],
@@ -100,3 +106,41 @@ export const presenceInputSchema = z.object({
   accuracyM: z.number().min(0).max(100_000),
 });
 export type PresenceInput = z.infer<typeof presenceInputSchema>;
+
+// ---- Attendance layers (step 4) ----
+
+const embedding = z.array(z.number().finite().min(-1000).max(1000)).length(EMBEDDING_LENGTH, "That face scan was incomplete. Please try again.");
+
+export const faceEnrolInputSchema = z.object({
+  workerId: z.string().min(1),
+  /** The worker said "I agree" on the consent screen */
+  consent: z.literal(true, { error: "Consent is needed before we can set up face check-in." }),
+  embedding,
+  livenessPassed: z.literal(true, { error: "The liveness check did not pass. Please try again." }),
+});
+export type FaceEnrolInput = z.infer<typeof faceEnrolInputSchema>;
+
+const checkKind = z.enum(["CHECK_IN", "CHECK_OUT", "SPOT_CHECK"]);
+const fix = { lat, lng, accuracyM: z.number().min(0).max(100_000), /** How old the GPS reading is, in ms, measured on the phone (so a wrong phone clock cannot matter). Reused for up to 10 minutes. */ fixAgeMs: z.number().min(0).max(24 * 3_600_000) };
+
+export const faceVerifyInputSchema = z.object({
+  engagementId: z.string().min(1),
+  kind: checkKind,
+  spotCheckId: z.string().min(1).optional(),
+  /** The person the crew lead tapped; omitted for "Scan next" (the server identifies who it is) */
+  expectedWorkerId: z.string().min(1).optional(),
+  embedding,
+  livenessPassed: z.boolean(),
+  ...fix,
+});
+export type FaceVerifyInput = z.infer<typeof faceVerifyInputSchema>;
+
+export const supervisorRequestInputSchema = z.object({
+  engagementId: z.string().min(1),
+  kind: checkKind,
+  spotCheckId: z.string().min(1).optional(),
+  workerId: z.string().min(1),
+  ...fix,
+});
+export type SupervisorRequestInput = z.infer<typeof supervisorRequestInputSchema>;
+

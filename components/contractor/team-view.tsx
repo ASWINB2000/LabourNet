@@ -2,8 +2,11 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, Trash2, Users } from "lucide-react";
+import { Plus, ScanFace, Trash2, Users } from "lucide-react";
 import { addWorkerAction, removeWorkerAction, setAvailabilityAction } from "@/app/actions/team";
+import { removeFaceAction } from "@/app/actions/face";
+import { EnrolFlow, type EnrolTarget } from "@/components/face/enrol-flow";
+import { StatusPill } from "@/components/ui/status-pill";
 import type { RosterMember, TeamSummary, TradeSlug } from "@/lib/types";
 import { trades, tradeById } from "@/lib/trades";
 import { cn } from "@/lib/utils";
@@ -30,6 +33,8 @@ export function TeamView({ team, roster }: { team: TeamSummary; roster: RosterMe
   const [tradeId, setTradeId] = useState<TradeSlug>("mason");
   const [error, setError] = useState<string>();
   const [confirmId, setConfirmId] = useState<string>();
+  const [enrol, setEnrol] = useState<EnrolTarget | null>(null);
+  const [faceId, setFaceId] = useState<string>();
   const [pending, start] = useTransition();
   const [optimistic, setOptimistic] = useState<Record<string, boolean>>({});
 
@@ -69,6 +74,18 @@ export function TeamView({ team, roster }: { team: TeamSummary; roster: RosterMe
       setConfirmId(undefined);
       if (!res.ok) return toast(res.error, "danger");
       toast("Removed from your team");
+      router.refresh();
+    });
+  };
+
+  const removeFace = () => {
+    const id = faceId;
+    if (!id) return;
+    start(async () => {
+      const res = await removeFaceAction(id);
+      setFaceId(undefined);
+      if (!res.ok) return toast(res.error, "danger");
+      toast("Face data removed");
       router.refresh();
     });
   };
@@ -120,6 +137,24 @@ export function TeamView({ team, roster }: { team: TeamSummary; roster: RosterMe
                         <div className="truncate text-body">{m.name}{m.isLead && <span className="ml-1.5 text-footnote text-label-2">(you)</span>}</div>
                         <div className="text-footnote text-label-2">{tradeById(m.tradeId).nameEn} · {m.phone}</div>
                         <WorkerBadges idVerified={m.idVerified} athidhiVerified={m.athidhiVerified} className="mt-0.5" />
+                        <div className="mt-1">
+                          {m.face === "enrolled" ? (
+                            <button type="button" onClick={() => setFaceId(m.id)} aria-label={`Face check-in options for ${m.name}`} className="inline-flex min-h-8 items-center outline-none">
+                              <StatusPill tone="teal" dot={false}><ScanFace className="size-3" aria-hidden /> Face set up</StatusPill>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setEnrol({ id: m.id, name: m.name, isSelf: m.isLead })}
+                              data-testid={`face-setup-${m.id}`}
+                              className="inline-flex min-h-8 items-center gap-1.5 text-footnote font-semibold text-primary-ink outline-none"
+                            >
+                              <ScanFace className="size-4" aria-hidden />
+                              Set up face check-in
+                              {m.face === "opted_out" && <span className="font-normal text-label-2">· uses supervisor approval</span>}
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <div className="flex items-center gap-1">
                         <Switch label={`${m.name} available`} checked={on} onCheckedChange={(v) => toggle(m, v)} />
@@ -163,9 +198,19 @@ export function TeamView({ team, roster }: { team: TeamSummary; roster: RosterMe
         </div>
       </BottomSheet>
 
+      <EnrolFlow worker={enrol} onClose={() => setEnrol(null)} onDone={() => router.refresh()} />
+
+      <BottomSheet open={!!faceId} onOpenChange={(o) => !o && setFaceId(undefined)} title="Face check-in" snaps={["half"]} defaultSnap="half">
+        <div className="space-y-3 px-4 pb-6">
+          <p className="text-callout text-label-2">{roster.find((m) => m.id === faceId)?.name} checks in with their face. Only encrypted numbers are stored, never the photo.</p>
+          <Button fullWidth variant="tinted" onClick={() => { const m = roster.find((r) => r.id === faceId); setFaceId(undefined); if (m) setEnrol({ id: m.id, name: m.name, isSelf: m.isLead }); }}>Scan face again</Button>
+          <Button fullWidth variant="destructive" loading={pending} onClick={removeFace}>Remove face data</Button>
+        </div>
+      </BottomSheet>
+
       <BottomSheet open={!!confirmId} onOpenChange={(o) => !o && setConfirmId(undefined)} title={`Remove ${target?.name ?? "worker"}?`} snaps={["half"]} defaultSnap="half">
         <div className="space-y-3 px-4 pb-6">
-          <p className="text-callout text-label-2">They will no longer appear on your roster. Past attendance is kept.</p>
+          <p className="text-callout text-label-2">They will no longer appear on your roster. Their face data is deleted. Past attendance is kept.</p>
           <Button fullWidth variant="destructive" loading={pending} onClick={remove}>Remove</Button>
           <Button fullWidth variant="tinted" onClick={() => setConfirmId(undefined)}>Keep</Button>
         </div>

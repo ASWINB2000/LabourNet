@@ -44,6 +44,8 @@ next-env.d.ts
 
 # maplibre worker copied by scripts/copy-maplibre-worker.mjs
 /public/vendor/
+# Human face models copied by scripts/copy-human-models.mjs
+/public/models/
 
 # local database cluster, uploads, generated prisma client
 /.pgdata/

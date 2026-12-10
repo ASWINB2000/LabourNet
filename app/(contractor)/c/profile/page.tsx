@@ -1,4 +1,4 @@
-import { Gavel, MapPin, Phone, Languages } from "lucide-react";
+import { Gavel, MapPin, Phone, Languages, ScanFace } from "lucide-react";
 import { requireContractor } from "@/lib/auth/guards";
 import { formatPhone } from "@/lib/auth/phone";
 import { tradeById } from "@/lib/trades";
@@ -37,6 +37,9 @@ export default async function ProfilePage() {
           <ListRow icon={Phone} iconColor="#2563EB" title="Mobile" value={formatPhone(user.phone)} />
           <ListRow icon={Languages} iconColor="#7C3AED" title="Trades" value={team.trades.map((t) => tradeById(t).nameEn).join(", ")} />
           <ListRow icon={Gavel} iconColor="#C2410C" title="My bids" chevron href="/c/bids" />
+        </InsetGroupedList>
+        <InsetGroupedList header="Attendance" footer="Try the face check on your own phone and see the scores. Nothing is saved.">
+          <ListRow icon={ScanFace} iconColor="#0F766E" title="Test face check-in" chevron href="/c/face-lab" />
         </InsetGroupedList>
         <SignOutRow />
       </main>

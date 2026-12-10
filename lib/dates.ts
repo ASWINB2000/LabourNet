@@ -30,3 +30,21 @@ export function daysInclusive(from: string, to: string): number {
   const ms = dayToDate(to).getTime() - dayToDate(from).getTime();
   return Math.max(0, Math.round(ms / 86_400_000) + 1);
 }
+
+const MIN = 60_000;
+
+/** "HH:MM" to minutes since midnight, or null when malformed. */
+export function parseHHMM(s: string): number | null {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(s);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+/** The instant of `minutes` after midnight IST on the IST calendar day `day` ("YYYY-MM-DD"). */
+export function istInstant(day: string, minutes: number): Date {
+  return new Date(dayToDate(day).getTime() - 330 * MIN + minutes * MIN);
+}
+
+/** Minutes after midnight IST of an instant. */
+export function istMinutes(d: Date): number {
+  return Math.round((d.getTime() - istInstant(istDay(d), 0).getTime()) / MIN);
+}

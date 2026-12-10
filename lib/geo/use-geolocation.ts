@@ -8,6 +8,8 @@ export type GeoStatus = "pending" | "granted" | "denied" | "unavailable";
 export interface GeoFix extends LatLng {
   /** Horizontal accuracy in metres */
   accuracyM: number;
+  /** performance.now() when this reading arrived, so callers can tell how old it is */
+  receivedAt?: number;
 }
 
 /**
@@ -27,7 +29,7 @@ export function useGeolocation(enabled = true) {
     }
     const id = navigator.geolocation.watchPosition(
       (pos) => {
-        setFix({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracyM: pos.coords.accuracy });
+        setFix({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracyM: pos.coords.accuracy, receivedAt: performance.now() });
         setStatus("granted");
       },
       (err) => {

@@ -55,7 +55,7 @@ export async function listRoster(userId: string): Promise<RosterMember[]> {
   if (!team) return [];
   const members = await db.teamMember.findMany({
     where: { teamId: team.id },
-    include: { worker: true },
+    include: { worker: { include: { faceProfile: { select: { enrolledAt: true } } } } },
     orderBy: { joinedAt: "asc" },
   });
   return members.map(({ worker: w }) => ({
@@ -68,10 +68,11 @@ export async function listRoster(userId: string): Promise<RosterMember[]> {
     idVerified: w.idVerified,
     athidhiVerified: w.athidhiVerified,
     isLead: w.userId === userId,
+    face: w.faceProfile ? "enrolled" : w.faceOptOut ? "opted_out" : "none",
   }));
 }
 
-async function ownMember(userId: string, workerId: string) {
+export async function ownMember(userId: string, workerId: string) {
   const team = await db.team.findUnique({ where: { leadId: userId }, select: { id: true } });
   if (!team) throw new UserError("Set up your team first.");
   const member = await db.teamMember.findUnique({
@@ -106,6 +107,8 @@ export async function removeWorker(userId: string, workerId: string) {
   if (member.worker.userId === userId) throw new UserError("You cannot remove yourself from your own team.");
   await db.$transaction(async (tx) => {
     await tx.teamMember.delete({ where: { teamId_workerId: { teamId: team.id, workerId } } });
+    // Biometric data goes with the membership, even when the worker row stays for attendance history.
+    await tx.faceProfile.deleteMany({ where: { workerId } });
     // Drop them from crews of work that has not started; history (presence rows) is kept.
     await tx.engagementWorker.deleteMany({ where: { workerId, engagement: { job: { status: "CONFIRMED" } } } });
     const used = await tx.engagementWorker.count({ where: { workerId } });

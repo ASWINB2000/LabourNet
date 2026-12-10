@@ -10,7 +10,12 @@ export type NotificationType =
   | "BID_REJECTED"
   | "CREW_CHECKED_IN"
   | "JOB_INVITED"
-  | "JOB_COMPLETED";
+  | "JOB_COMPLETED"
+  | "SPOT_CHECK"
+  | "NO_SHOW"
+  | "APPROVAL_NEEDED"
+  | "CHECK_REJECTED"
+  | "DAY_FLAGGED";
 
 export async function notify(
   client: Client,

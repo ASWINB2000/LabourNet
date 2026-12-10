@@ -170,6 +170,7 @@ export interface RosterMember {
   idVerified: boolean;
   athidhiVerified: boolean;
   isLead: boolean;
+  face: "enrolled" | "opted_out" | "none";
 }
 
 export interface AttendanceWorker {
