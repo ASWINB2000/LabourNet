@@ -73,6 +73,7 @@ const browser = await chromium.launch({
 try {
   const page = await browser.newPage();
   page.on("pageerror", (e) => console.log("page error:", e.message));
+  page.on("console", (m) => m.type() === "error" && console.log("console error:", m.text().slice(0, 400)));
   await page.goto(`http://127.0.0.1:${port}/`);
   await page.waitForFunction(() => window.__t, undefined, { timeout: 30000 });
   const out = await page.evaluate(async () => {

@@ -50,7 +50,8 @@ export class HumanFaceEngine implements FaceEngine {
     let HumanCtor: typeof Human;
     try {
       HumanCtor = (await import("@vladmandic/human/dist/human.esm")).default as unknown as typeof Human;
-    } catch {
+    } catch (cause) {
+      console.error("[face] failed to import @vladmandic/human", cause);
       throw new FaceEngineError("load_failed", "The face engine could not be downloaded. Check your connection and try again.");
     }
     const base: Partial<Config> = {
