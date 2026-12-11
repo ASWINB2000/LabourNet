@@ -1,0 +1,608 @@
+// LabourNet data model (docs/MVP_PLAN.md sections 4.6 and 5, step 3 of the delivery order).
+// Money is stored as integer paise. Distances use a haversine SQL expression (lib/data/feed.ts),
+// so the schema runs on any managed Postgres without PostGIS.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  BUILDER
+  CONTRACTOR
+  WORKER
+  ADMIN
+}
+
+enum PayModel {
+  PER_DAY
+  PER_HOUR
+  FIXED
+  PER_SQFT
+}
+
+enum JobStatus {
+  DRAFT
+  OPEN
+  BIDDING
+  CONFIRMED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  DISPUTED
+}
+
+enum KycStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum BidStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  WITHDRAWN
+}
+
+/// APPLY = accepted the job's posted rate; OFFER = counter-offer with the team's own rate and crew size.
+enum BidKind {
+  APPLY
+  OFFER
+}
+
+enum MilestoneStatus {
+  PENDING
+  SUBMITTED
+  APPROVED
+  PAID
+}
+
+enum PayDir {
+  COLLECT
+  PAYOUT
+  REFUND
+}
+
+enum CheckKind {
+  CHECK_IN
+  SPOT_CHECK
+  CHECK_OUT
+}
+
+/// Set only on supervisor-method checks (face failed, no face profile, or opted out). Null for face-verified checks.
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/// OPEN = window running; PASSED = every picked worker face-verified; FAILED = finished but someone needed supervisor
+/// approval; MISSED = the window closed before the scans were done; SKIPPED = nobody was on site when it opened.
+enum SpotCheckStatus {
+  OPEN
+  PASSED
+  FAILED
+  MISSED
+  SKIPPED
+}
+
+model User {
+  id        String   @id @default(cuid())
+  phone     String   @unique
+  name      String?
+  locale    String   @default("en")
+  /// Null until the person picks a role right after their first sign-in.
+  role      Role?
+  createdAt DateTime @default(now())
+
+  sessions      Session[]
+  companies     Company[]
+  team          Team?
+  worker        Worker?
+  kycDocuments  KycDocument[]
+  ratingsGiven  Rating[]       @relation("RatingFrom")
+  ratingsGot    Rating[]       @relation("RatingTo")
+  disputes      Dispute[]
+  notifications Notification[]
+}
+
+model Session {
+  id         String   @id @default(cuid())
+  userId     String
+  /// sha256 of the random cookie token; the token itself is never stored.
+  tokenHash  String   @unique
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  lastSeenAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model OtpCode {
+  id         String    @id @default(cuid())
+  phone      String
+  /// HMAC-SHA256(AUTH_SECRET, phone:code)
+  codeHash   String
+  expiresAt  DateTime
+  attempts   Int       @default(0)
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([phone, createdAt])
+}
+
+model Company {
+  id        String   @id @default(cuid())
+  ownerId   String
+  name      String
+  gstin     String?
+  city      String   @default("Kochi")
+  rating    Float    @default(0)
+  verified  Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  owner User   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  sites Site[]
+  jobs  Job[]
+
+  @@index([ownerId])
+}
+
+model Site {
+  id        String   @id @default(cuid())
+  companyId String
+  name      String
+  area      String?
+  address   String
+  lat       Float
+  lng       Float
+  /// Check-in geofence radius in metres
+  radiusM   Int      @default(200)
+  createdAt DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  jobs    Job[]
+
+  @@index([companyId])
+  @@index([lat, lng])
+}
+
+model Trade {
+  id        String @id
+  slug      String @unique
+  nameEn    String
+  nameMl    String
+  nameHi    String
+  nameBn    String
+  /// Key into the icon map in components/domain/trade-icon.tsx
+  icon      String
+  sortOrder Int    @default(0)
+
+  requirements JobRequirement[]
+  workers      Worker[]
+}
+
+model Job {
+  id            String    @id @default(cuid())
+  companyId     String
+  siteId        String
+  title         String
+  description   String?
+  startDate     DateTime  @db.Date
+  endDate       DateTime  @db.Date
+  hoursPerDay   Int
+  payModel      PayModel
+  status        JobStatus
+  foodProvided  Boolean   @default(false)
+  stayProvided  Boolean   @default(false)
+  toolsProvided Boolean   @default(false)
+  /// Set by "Rebook this team": the job appears first in that team's feed with an Invited badge.
+  invitedTeamId String?
+  /// Local shift hours (IST, "HH:MM"). Drives spot-check windows and the 30-minute no-show alert.
+  shiftStart    String    @default("08:00")
+  shiftEnd      String    @default("17:00")
+  /// Set on a replacement job created from a no-show alert; points at the job that was short-staffed.
+  parentJobId   String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  company      Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  site         Site             @relation(fields: [siteId], references: [id])
+  invitedTeam  Team?            @relation("InvitedTeam", fields: [invitedTeamId], references: [id], onDelete: SetNull)
+  parentJob    Job?             @relation("Replacement", fields: [parentJobId], references: [id], onDelete: SetNull)
+  replacements Job[]            @relation("Replacement")
+  requirements JobRequirement[]
+  attachments  JobAttachment[]
+  bids         Bid[]
+  engagement   Engagement?
+
+  @@index([companyId, status])
+  @@index([siteId])
+  @@index([status, startDate])
+  @@index([invitedTeamId])
+  @@index([parentJobId])
+}
+
+model JobRequirement {
+  id        String @id @default(cuid())
+  jobId     String
+  tradeId   String
+  headcount Int
+  /// Rate in paise per unit of the job's pay model
+  rate      Int
+
+  job   Job   @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  trade Trade @relation(fields: [tradeId], references: [id])
+
+  @@index([jobId])
+  @@index([tradeId])
+}
+
+model JobAttachment {
+  id        String   @id @default(cuid())
+  jobId     String
+  /// Storage key, e.g. jobs/<jobId>/<uuid>-boq.pdf
+  key       String   @unique
+  filename  String
+  mimeType  String
+  sizeBytes Int
+  createdAt DateTime @default(now())
+
+  job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId])
+}
+
+model Team {
+  id          String    @id @default(cuid())
+  leadId      String    @unique
+  name        String
+  kycStatus   KycStatus @default(PENDING)
+  baseLat     Float
+  baseLng     Float
+  baseArea    String?
+  /// Default crew size offered when applying
+  crewSize    Int       @default(1)
+  yearsExp    Int       @default(0)
+  languages   String[]
+  /// Trade slugs the team works in (chosen at onboarding)
+  trades      String[]
+  rating      Float     @default(0)
+  ratingCount Int       @default(0)
+  jobsDone    Int       @default(0)
+  createdAt   DateTime  @default(now())
+
+  lead        User         @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  members     TeamMember[]
+  bids        Bid[]
+  engagements Engagement[]
+  invitedJobs Job[]        @relation("InvitedTeam")
+}
+
+model Worker {
+  id              String    @id @default(cuid())
+  userId          String?   @unique
+  name            String
+  phone           String
+  tradeId         String
+  yearsExp        Int?
+  kycStatus       KycStatus @default(PENDING)
+  /// Government ID checked by ops (manual in the MVP)
+  idVerified      Boolean   @default(false)
+  /// Registered on the Kerala Athidhi portal (manual in the MVP)
+  athidhiVerified Boolean   @default(false)
+  /// Roster availability toggle
+  available       Boolean   @default(true)
+  /// The worker declined face check-in; the supervisor approves their attendance instead.
+  faceOptOut      Boolean   @default(false)
+  createdAt       DateTime  @default(now())
+
+  user         User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
+  trade        Trade              @relation(fields: [tradeId], references: [id])
+  teams        TeamMember[]
+  bids         Bid[]
+  engagements  Engagement[]
+  assignments  EngagementWorker[]
+  presence     PresenceCheck[]
+  faceProfile  FaceProfile?
+  faceAttempts FaceAttempt[]
+
+  @@index([tradeId])
+}
+
+model TeamMember {
+  teamId   String
+  workerId String
+  joinedAt DateTime @default(now())
+
+  team   Team   @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@id([teamId, workerId])
+  @@index([workerId])
+}
+
+model Bid {
+  id        String    @id @default(cuid())
+  jobId     String
+  teamId    String?
+  workerId  String?
+  kind      BidKind   @default(APPLY)
+  /// Rate in paise per worker per day (or per unit of the job's pay model)
+  amount    Int
+  crewSize  Int
+  note      String?
+  status    BidStatus @default(PENDING)
+  createdAt DateTime  @default(now())
+
+  job    Job     @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  team   Team?   @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  worker Worker? @relation(fields: [workerId], references: [id], onDelete: SetNull)
+
+  @@unique([jobId, teamId])
+  @@index([jobId, status])
+  @@index([teamId, status])
+  @@index([workerId])
+}
+
+model Engagement {
+  id           String    @id @default(cuid())
+  jobId        String    @unique
+  teamId       String?
+  workerId     String?
+  /// Agreed rate in paise per worker per day
+  agreedAmount Int
+  crewSize     Int       @default(1)
+  completedAt  DateTime?
+  createdAt    DateTime  @default(now())
+
+  job           Job                 @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  team          Team?               @relation(fields: [teamId], references: [id])
+  worker        Worker?             @relation(fields: [workerId], references: [id])
+  crew          EngagementWorker[]
+  milestones    Milestone[]
+  presence      PresenceCheck[]
+  confirmations DailyConfirmation[]
+  spotChecks    SpotCheck[]
+  faceAttempts  FaceAttempt[]
+  noShowAlerts  NoShowAlert[]
+  payments      Payment[]
+  ratings       Rating[]
+  disputes      Dispute[]
+
+  @@index([teamId])
+  @@index([workerId])
+}
+
+/// The workers a team assigned to an engagement (the crew expected on site).
+model EngagementWorker {
+  engagementId String
+  workerId     String
+  assignedAt   DateTime @default(now())
+
+  engagement Engagement @relation(fields: [engagementId], references: [id], onDelete: Cascade)
+  worker     Worker     @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@id([engagementId, workerId])
+  @@index([workerId])
+}
+
+model Milestone {
+  id           String          @id @default(cuid())
+  engagementId String
+  title        String
+  /// Amount in paise
+  amount       Int
+  status       MilestoneStatus @default(PENDING)
+  photoUrls    String[]
+  approvedAt   DateTime?
+
+  engagement Engagement @relation(fields: [engagementId], references: [id], onDelete: Cascade)
+
+  @@index([engagementId])
+}
+
+// ---- Presence verification (docs/MVP_PLAN.md section 4.6; replaces the simpler Attendance model) ----
+
+model FaceProfile {
+  id         String   @id @default(cuid())
+  workerId   String   @unique
+  /// AES-256-GCM(iv | tag | ciphertext) of the Float32 embedding (lib/face/crypto.ts). Never sent to a client.
+  embedding  Bytes
+  /// Embedding model, so profiles can be re-enrolled when the model changes
+  model      String   @default("human-faceres-1024")
+  enrolledAt DateTime
+  consentAt  DateTime
+
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+}
+
+model PresenceCheck {
+  id             String          @id @default(cuid())
+  engagementId   String
+  workerId       String
+  kind           CheckKind
+  /// Calendar day of the check in Asia/Kolkata, used for per-day grouping
+  date           DateTime        @db.Date
+  at             DateTime        @default(now())
+  lat            Float
+  lng            Float
+  accuracyM      Float
+  /// Computed on the server from the site's geofence, never trusted from the client
+  insideGeofence Boolean
+  faceScore      Float?
+  livenessPassed Boolean?
+  /// Storage key of the group photo (30-day retention)
+  photoUrl       String?
+  /// gps (step 3, legacy) | face | supervisor | site_code
+  method         String          @default("gps")
+  approvalStatus ApprovalStatus?
+  approvedById   String?
+  approvedAt     DateTime?
+  spotCheckId    String?
+
+  engagement Engagement @relation(fields: [engagementId], references: [id], onDelete: Cascade)
+  worker     Worker     @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  spotCheck  SpotCheck? @relation(fields: [spotCheckId], references: [id], onDelete: SetNull)
+
+  @@index([spotCheckId])
+  @@index([engagementId, date])
+  @@index([workerId, date])
+}
+
+/// One random spot-check window for an engagement on a day. Times come from lib/attendance/spot-checks.ts;
+/// the rows are created lazily when a window opens, and the server picks who must scan.
+model SpotCheck {
+  id           String          @id @default(cuid())
+  engagementId String
+  date         DateTime        @db.Date
+  slot         Int
+  opensAt      DateTime
+  closesAt     DateTime
+  status       SpotCheckStatus @default(OPEN)
+  /// Workers the server picked (2-3 of those checked in at the time the window opened)
+  workerIds    String[]
+  completedAt  DateTime?
+  createdAt    DateTime        @default(now())
+
+  engagement Engagement      @relation(fields: [engagementId], references: [id], onDelete: Cascade)
+  checks     PresenceCheck[]
+
+  @@unique([engagementId, date, slot])
+  @@index([status, closesAt])
+}
+
+/// One failed or successful face attempt, for rate limiting (max 3 per worker per check). No embeddings or images.
+model FaceAttempt {
+  id           String    @id @default(cuid())
+  engagementId String
+  workerId     String
+  kind         CheckKind
+  date         DateTime  @db.Date
+  spotCheckId  String?
+  ok           Boolean
+  score        Float?
+  createdAt    DateTime  @default(now())
+
+  engagement Engagement @relation(fields: [engagementId], references: [id], onDelete: Cascade)
+  worker     Worker     @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@index([engagementId, workerId, date, kind])
+}
+
+/// Raised once per engagement per day when fewer people checked in than were assigned, 30 minutes after shift start.
+model NoShowAlert {
+  id               String   @id @default(cuid())
+  engagementId     String
+  date             DateTime @db.Date
+  assigned         Int
+  missing          Int
+  replacementJobId String?
+  createdAt        DateTime @default(now())
+
+  engagement Engagement @relation(fields: [engagementId], references: [id], onDelete: Cascade)
+
+  @@unique([engagementId, date])
+}
+
+model DailyConfirmation {
+  id            String   @id @default(cuid())
+  engagementId  String
+  date          DateTime @db.Date
+  confirmedById String?
+  /// confirmed | flagged | auto
+  status        String
+  note          String?
+  createdAt     DateTime @default(now())
+
+  engagement Engagement @relation(fields: [engagementId], references: [id], onDelete: Cascade)
+
+  @@unique([engagementId, date])
+}
+
+model Payment {
+  id           String   @id @default(cuid())
+  engagementId String
+  direction    PayDir
+  /// Amount in paise
+  amount       Int
+  status       String
+  razorpayRef  String?
+  createdAt    DateTime @default(now())
+
+  engagement Engagement @relation(fields: [engagementId], references: [id], onDelete: Cascade)
+
+  @@index([engagementId])
+}
+
+model Rating {
+  id           String   @id @default(cuid())
+  engagementId String
+  fromUserId   String
+  toUserId     String
+  stars        Int
+  tags         String[]
+  comment      String?
+  createdAt    DateTime @default(now())
+
+  engagement Engagement @relation(fields: [engagementId], references: [id], onDelete: Cascade)
+  from       User       @relation("RatingFrom", fields: [fromUserId], references: [id], onDelete: Cascade)
+  to         User       @relation("RatingTo", fields: [toUserId], references: [id], onDelete: Cascade)
+
+  @@index([engagementId])
+  @@index([toUserId])
+}
+
+model KycDocument {
+  id          String    @id @default(cuid())
+  ownerUserId String
+  type        String
+  url         String
+  status      KycStatus @default(PENDING)
+  createdAt   DateTime  @default(now())
+
+  owner User @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+
+  @@index([ownerUserId])
+}
+
+model Dispute {
+  id           String   @id @default(cuid())
+  engagementId String
+  raisedById   String
+  reason       String
+  status       String
+  resolution   String?
+  createdAt    DateTime @default(now())
+
+  engagement Engagement @relation(fields: [engagementId], references: [id], onDelete: Cascade)
+  raisedBy   User       @relation(fields: [raisedById], references: [id], onDelete: Cascade)
+
+  @@index([engagementId])
+  @@index([raisedById])
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  /// BID_RECEIVED | BID_ACCEPTED | BID_REJECTED | CREW_CHECKED_IN | JOB_INVITED | JOB_COMPLETED
+  type      String
+  title     String
+  body      String
+  href      String?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+  @@index([userId, createdAt])
+}
