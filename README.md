@@ -1,5 +1,10 @@
 # LabourNet
 
+[![CI](https://github.com/ASWINB2000/LabourNet/actions/workflows/ci.yml/badge.svg)](https://github.com/ASWINB2000/LabourNet/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Status: early MVP](https://img.shields.io/badge/status-early%20MVP-orange)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+
 **An open-source marketplace that connects construction companies with labour contractors, labour teams and individual workers, starting in Kerala, India.**
 
 > **Status: early MVP, not production-ready.** The core loop works end to end, but there are no payments yet, no real SMS, and the face check-in has not been tried on a real camera. See [docs/STATUS.md](docs/STATUS.md) for the honest list.
@@ -29,6 +34,21 @@ Planned next: held payments and payouts through Razorpay, ratings, an ops admin 
 
 More in [`docs/screenshots/`](docs/screenshots/), including dark mode and desktop layouts.
 
+## Roadmap
+
+| Stage | Scope | State |
+|---|---|---|
+| 1 | Design system and core screens (PWA) | Done |
+| 2 | OpenStreetMap maps | Done |
+| 3 | Core loop on a real database: login, jobs, bids, accepting, check-in | Done |
+| 4 | Attendance: face check-in, spot checks, supervisor confirmation, no-show replacement | Built, **real face engine not yet tested on a camera** |
+| 5 | Payments: held funds, payouts, invoices, wage sheet | Not started |
+| 6 | Worker role, ops admin area, ratings and disputes | Not started |
+| 7 | Malayalam, Hindi and Bengali, WhatsApp and SMS alerts, offline check-in queue | Not started |
+| 8 | Pilot in Kochi | Not started |
+
+Details and the full to-do list are in [docs/STATUS.md](docs/STATUS.md).
+
 ## Tech stack
 
 - **Next.js 16** (App Router) and **React 19**, TypeScript, **Tailwind CSS v4**, `motion` for animation
@@ -43,8 +63,8 @@ More in [`docs/screenshots/`](docs/screenshots/), including dark mode and deskto
 You need Node 22+, npm and PostgreSQL 16.
 
 ```bash
-git clone https://github.com/aswinb2000/labournet.git
-cd labournet
+git clone https://github.com/ASWINB2000/LabourNet.git
+cd LabourNet
 npm install
 cp .env.example .env      # then edit it; see docs/DEVELOPMENT.md
 npm run db:dev            # Linux only: starts a local Postgres. Otherwise point DATABASE_URL at your own.
